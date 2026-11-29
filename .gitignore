@@ -12,6 +12,7 @@
 !docs/assets/
 !docs/assets/*.svg
 !docs/assets/*.png
+!docs/assets/*.ico
 !.github/
 !.github/ISSUE_TEMPLATE/
 !.github/ISSUE_TEMPLATE/*.md

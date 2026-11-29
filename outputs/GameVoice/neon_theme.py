@@ -65,9 +65,18 @@ def font(*choices,size=11,weight='normal',slant='roman'):
     return (family,size,weight,slant) if slant!='roman' else (family,size,weight)
 
 
+def set_icon(root):
+    """Neon sunset icon for the title bar and taskbar; every later Toplevel inherits it."""
+    try:
+        from consumer_setup import asset
+        path=asset('icon.ico')
+        if path:root.iconbitmap(default=str(path))
+    except Exception:pass  # A missing icon never stops the player.
+
+
 def apply(root):
     """Dark neon ttk theme; safe to call again for every window rebuild."""
-    root.configure(bg=NIGHT)
+    root.configure(bg=NIGHT);set_icon(root)
     style=ttk.Style(root);style.theme_use('clam')
     style.configure('.',background=NIGHT,foreground=TEXT,font=(FONT,11),bordercolor=LINE,
                     lightcolor=NIGHT,darkcolor=NIGHT,troughcolor=PANEL,fieldbackground=FIELD,

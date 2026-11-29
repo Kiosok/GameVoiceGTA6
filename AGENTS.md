@@ -37,7 +37,7 @@ DirectShow → Windows OCR (ru) → определение говорящего 
 | `outputs/GameVoice/key_store.py` | Хранение ключей через Windows DPAPI. |
 | `outputs/GameVoice/capture_settings.py`, `device_settings.py` | Выбор карты/режима, настройки в `%LOCALAPPDATA%/GameVoice`. |
 | `work/test_*.py` | Тесты (unittest). Остальное в `work/` — личные скрипты, логи, сборки автора; в git не входит. |
-| `tools/` | `run_tests.py`, `build_player.py` (ZIP + Inno Setup), `voice_pack.py` CLI, `gamevoice_control.py`, `render_connection_png.py`. |
+| `tools/` | `run_tests.py`, `build_player.py` (ZIP + Inno Setup), `voice_pack.py` CLI, `gamevoice_control.py`, `render_connection_png.py`, `render_icon.py` (иконка). |
 | `tools/dev/` | `GameVoice.cmd` и «Команды GameVoice.txt» — управление рабочей установкой автора (запись, демоны). Не для игрока. |
 | `.github/workflows/release.yml` | Выпуск по тегу `v*`: тесты, LGPL FFmpeg, установщик и ZIP без пакета голосов → Releases. |
 | `packaging/GameVoice.iss` | Inno Setup: установка в профиль пользователя без прав администратора. |
@@ -109,6 +109,9 @@ work/venv/Scripts/python.exe tools/build_player.py --runtime ПАПКА --output
   `Начните здесь.txt` в `tools/build_player.py` вместе.
 - Схему подключения правьте в `docs/assets/connection.svg`, затем обновите PNG для мастера:
   `work/venv/Scripts/python.exe tools/render_connection_png.py`.
+- Иконка (окно, EXE, установщик) рисуется кодом в `tools/render_icon.py` в палитре
+  `neon_theme.py`; после правки пересоздайте `docs/assets/icon.png` и `icon.ico`:
+  `work/venv/Scripts/python.exe tools/render_icon.py`.
 
 ## Решения автора (29.11.2026)
 

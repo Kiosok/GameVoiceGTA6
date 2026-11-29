@@ -21,6 +21,7 @@ OutputBaseFilename=GameVoice-Setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile={#PayloadDir}\assets\icon.ico
 UninstallDisplayIcon={app}\GameVoice.exe
 CloseApplications=yes
 CloseApplicationsFilter=GameVoice.exe

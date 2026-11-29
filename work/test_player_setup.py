@@ -129,6 +129,7 @@ class PlayerSetupTests(unittest.TestCase):
             (runtime/'bin/ffmpeg.exe').write_bytes(b'fake');(runtime/'licenses/LICENSE.txt').write_text('LGPL',encoding='utf8')
             build_player.prepare_assets(target,runtime)
             self.assertEqual((target/'assets/connection.png').read_bytes(),path.read_bytes())
+            self.assertEqual((target/'assets/icon.ico').read_bytes(),asset('icon.ico').read_bytes())
             self.assertFalse((target/'voices').exists())
 
     def test_player_observer_does_not_attach_sample_collector(self):

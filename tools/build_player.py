@@ -47,6 +47,8 @@ def prepare_assets(target,runtime,voice_pack=None):
     # Shown on the first setup page; regenerate with tools/render_connection_png.py.
     (target/'assets').mkdir(exist_ok=True)
     shutil.copyfile(ROOT/'docs/assets/connection.png',target/'assets/connection.png')
+    # Window icon; regenerate with tools/render_icon.py.
+    shutil.copyfile(ROOT/'docs/assets/icon.ico',target/'assets/icon.ico')
     (target/'Начните здесь.txt').write_text(
         'GameVoice · бета\n\nЗапустите GameVoice.exe.\n'
         '1. Подключите всё по схеме в мастере, выберите карту захвата, режим и колонки.\n'
@@ -78,7 +80,8 @@ def main():
     args.output=args.output.resolve();args.runtime=args.runtime.resolve()
     args.output.mkdir(parents=True)
     subprocess.run([sys.executable,'-m','PyInstaller','--noconfirm','--onedir','--windowed',
-        '--name','GameVoice','--collect-submodules','winrt','--paths',str(ROOT/'outputs/GameVoice'),
+        '--name','GameVoice','--icon',str(ROOT/'docs/assets/icon.ico'),
+        '--collect-submodules','winrt','--paths',str(ROOT/'outputs/GameVoice'),
         '--distpath',str(args.output/'dist'),'--workpath',str(args.output/'build'),
         '--specpath',str(args.output),str(ROOT/'outputs/GameVoice/player.py')],check=True,cwd=ROOT)
     payload=args.output/'dist/GameVoice'

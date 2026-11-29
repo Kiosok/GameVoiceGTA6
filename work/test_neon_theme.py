@@ -38,6 +38,19 @@ class NeonThemeTests(unittest.TestCase):
         self.assertFalse(neon.motion_enabled())
         write_settings({})
 
+    def test_icon_has_every_windows_size_and_round_corners(self):
+        from PIL import Image
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+        import render_icon
+        from consumer_setup import asset
+        with Image.open(asset('icon.ico')) as icon:
+            self.assertTrue({(16,16),(32,32),(48,48),(256,256)}<=set(icon.info['sizes']))
+        for size in (16,48):
+            image=render_icon.draw(size)
+            self.assertEqual((image.size,image.mode),((size,size),'RGBA'))
+            self.assertEqual(image.getpixel((0,0))[3],0)
+            self.assertEqual(image.getpixel((size//2,size//2))[3],255)
+
     def test_header_draws_and_stops_with_its_window(self):
         try:root=tk.Tk()
         except tk.TclError as exc:self.skipTest('No display: '+str(exc))

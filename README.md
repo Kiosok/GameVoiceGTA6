@@ -1,3 +1,5 @@
+<img src="docs/assets/icon.png" width="96" alt="" align="right">
+
 # GameVoiceGTA6
 
 **Русские субтитры в игре → голоса персонажей в ваших колонках.**
