@@ -147,6 +147,17 @@ def saved_key(provider):
     return key
 
 
+def has_key(provider):
+    try:return bool(load_key(service_key_path(provider)))
+    except Exception:return False
+
+
+def saved_keys_text():
+    # Only says whether a key exists: no characters of a key reach the screen.
+    return 'Ключи: '+' · '.join(f'{label} {"✓ сохранён" if has_key(name) else "— нет"}'
+                                 for label,name in (('Inworld','inworld'),('ElevenLabs','elevenlabs')))
+
+
 def preview_voices(provider, directory):
     """Free read-only check before the button: slots, voices to create, time. No uploads."""
     from voice_pack import read_pack

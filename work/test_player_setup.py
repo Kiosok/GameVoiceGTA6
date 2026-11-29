@@ -88,6 +88,16 @@ class PlayerSetupTests(unittest.TestCase):
             self.assertEqual(preview_voices('inworld','unused'),{'create':[]})
         preview.assert_called_once();migrate.assert_not_called()
 
+    def test_saved_keys_text_shows_presence_but_no_key_characters(self):
+        from consumer_setup import saved_keys_text
+        keys={'inworld':'secret-inworld-key-1234','elevenlabs':''}
+        with patch('consumer_setup.load_key',side_effect=lambda path:keys[path.name.split('-')[0]]):
+            text=saved_keys_text()
+        self.assertIn('Inworld ✓ сохранён',text);self.assertIn('ElevenLabs — нет',text)
+        self.assertNotIn('1234',text)
+        with patch('consumer_setup.load_key',side_effect=OSError('broken')):
+            self.assertIn('Inworld — нет',saved_keys_text())
+
     def test_plan_text_names_created_voices_free_slots_time_and_skipped(self):
         from consumer_setup import plan_text,remaining_seconds,duration_text
         plan={'provider':'inworld','order':['Джейсон','Лусия','Брайан'],'create':['Лусия','Брайан'],'ready':1,

@@ -638,20 +638,26 @@ class App:
             self.advanced_on=tk.BooleanVar(value=False)
             ttk.Checkbutton(tools,text='Расширенные настройки',variable=self.advanced_on,command=self.toggle_advanced).pack(side='left')
         if cloud:
-            provider_row=ttk.Frame(controls); provider_row.pack(fill='x')
-            ttk.Label(provider_row,text='Озвучка:').pack(side='left')
+            # The player switches service on the main panel; saved keys are reused, never shown.
+            provider_row=ttk.Frame(frame if public_mode else controls); provider_row.pack(fill='x',pady=(2,4) if public_mode else 0)
+            ttk.Label(provider_row,text='Сервис озвучки:' if public_mode else 'Озвучка:').pack(side='left')
             self.provider_choice=tk.StringVar(value=self.provider_name)
             provider_picker=ttk.Combobox(provider_row,textvariable=self.provider_choice,
                 values=('Inworld','ElevenLabs') if public_mode else ('OpenAI','ElevenLabs','AITunnel','Inworld'),state='readonly',width=12)
             provider_picker.pack(side='left',padx=8)
             provider_picker.bind('<<ComboboxSelected>>',self.switch_provider)
+            if public_mode:
+                from consumer_setup import saved_keys_text
+                ttk.Label(provider_row,text=saved_keys_text(),style='Muted.TLabel').pack(side='left',padx=(4,0))
             if provider in ('elevenlabs','aitunnel','inworld'):
                 from elevenlabs_speech import MODEL_LABELS, MODEL_HINTS
                 if provider=='inworld':
                     from inworld_speech import MODEL_LABELS, MODEL_HINTS
-                ttk.Label(provider_row,text='Режим:').pack(side='left',padx=(8,0))
+                model_row=provider_row
+                if public_mode:model_row=ttk.Frame(controls);model_row.pack(fill='x')
+                ttk.Label(model_row,text='Режим:').pack(side='left',padx=(0 if public_mode else 8,0))
                 self.model_choice=tk.StringVar(value=MODEL_LABELS[self.model_id])
-                model_picker=ttk.Combobox(provider_row,textvariable=self.model_choice,
+                model_picker=ttk.Combobox(model_row,textvariable=self.model_choice,
                     values=tuple(MODEL_LABELS.values()),state='readonly',width=25)
                 model_picker.pack(side='left',padx=8)
                 model_picker.bind('<<ComboboxSelected>>',self.switch_model)

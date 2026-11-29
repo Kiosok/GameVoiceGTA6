@@ -97,7 +97,8 @@ def apply(root):
                     indicatorforeground='white',upperbordercolor=LINE,lowerbordercolor=LINE)
     style.map('TCheckbutton',background=[('active',NIGHT)],foreground=[('disabled',DISABLED)],
               indicatorbackground=[('selected',PINK),('active','#3a1766')])
-    style.configure('Live.TCheckbutton',foreground=HOT,font=(FONT,12,'bold'))
+    style.configure('Live.TCheckbutton',foreground=HOT,font=(FONT,12,'bold'),indicatorsize=18,
+                    indicatorbackground=FIELD,upperbordercolor=HOT,lowerbordercolor=HOT)
     style.configure('TCombobox',fieldbackground=FIELD,background=PANEL,foreground=TEXT,arrowcolor=CYAN,
                     bordercolor=LINE,lightcolor=FIELD,darkcolor=FIELD,padding=4)
     style.map('TCombobox',fieldbackground=[('readonly',FIELD),('disabled',NIGHT)],
