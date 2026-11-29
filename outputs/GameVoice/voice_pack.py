@@ -125,7 +125,7 @@ def list_voices(api):
     raise ValueError('Voice catalog pagination limit exceeded.')
 
 
-def import_pack(directory, state_root, api, *, retry_rejected=False):
+def import_pack(directory, state_root, api, *, retry_rejected=False, progress=None, cancel=None):
     """Caller holds InstanceLock. No synthesis, deletes, edits, or blind POST retry."""
     pack = read_pack(directory)
     user = api.request('GET', '/v1/user')
@@ -161,8 +161,11 @@ def import_pack(directory, state_root, api, *, retry_rejected=False):
     budget = plan.get('max_voice_add_edits')
     if missing and budget is not None and budget-int(plan.get('voice_add_edit_counter', 0)) < missing:
         raise ValueError('Insufficient voice creation quota. Nothing was uploaded.')
-    for item, identity, marker, match, old in candidates:
+    for index,(item, identity, marker, match, old) in enumerate(candidates):
+        if cancel and cancel.is_set():raise InterruptedError('Установка остановлена. Можно продолжить позже.')
+        if progress:progress(index,len(candidates),item['name'])
         if old.get('state') == 'ready':
+            if progress:progress(index+1,len(candidates),item['name'])
             continue
         if match:
             detail = api.request('GET', '/v1/voices/' + match['voice_id'])
@@ -189,6 +192,7 @@ def import_pack(directory, state_root, api, *, retry_rejected=False):
         atomic_json(path, state)
         if record['state'] != 'ready':
             raise ValueError('ElevenLabs requires voice verification: ' + item['name'])
+        if progress:progress(index+1,len(candidates),item['name'])
     return state
 
 

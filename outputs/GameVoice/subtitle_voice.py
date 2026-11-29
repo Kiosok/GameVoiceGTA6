@@ -29,6 +29,7 @@ from winrt.windows.storage.streams import DataWriter, DataReader
 from gamevoice import ffmpeg_path, HIDDEN
 from speaker_voices import SpeakerVoices, VOICES, split_speaker, speaker_key, resolve_speaker_key, AcceptedSubtitle, is_interface_label
 from subtitle_labels import coloured_word, separate_label, separate_captions
+from subtitle_directions import strip_language_directions
 from device_settings import load_roi,save_setting,settings as device_settings,output_names
 from device_settings import ROI_DEFAULTS, ROI_LABELS, selected_roi_profile, save_roi_profile, roi_ocr_options
 from voice_samples import SubtitleSampleSink
@@ -109,7 +110,7 @@ class SubtitleGate:
 
     def update_dialogue(self, dialogue, speaker, now):
         """Keep metadata separate: accepted text can never regain a label."""
-        dialogue = ' '.join(dialogue.split()).strip(' |')
+        dialogue = strip_language_directions(dialogue)
         who = resolve_speaker_key(speaker, self.speaker_names)
         if not who:
             who = self.active_speaker
@@ -232,10 +233,8 @@ class VideoCapture:
         self.thread = None
 
     def start(self):
-        self.proc = subprocess.Popen([ffmpeg_path(), '-hide_banner', '-loglevel', 'warning',
-            '-rtbufsize', '16M', '-f', 'dshow', '-video_size', f'{WIDTH}x{HEIGHT}',
-            '-framerate', str(CAPTURE_FPS), '-vcodec', 'mjpeg', '-i', 'video=USB3.0 Video',
-            '-an', '-c:v', 'copy', '-f', 'image2pipe', 'pipe:1'], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        from capture_settings import capture_command
+        self.proc = subprocess.Popen(capture_command(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=HIDDEN, bufsize=0)
         threading.Thread(target=self.read_errors, daemon=True).start()
         self.thread = threading.Thread(target=self.read, daemon=True)
@@ -446,7 +445,8 @@ class SpeechWorker:
 
 
 class Observer:
-    def __init__(self, emit, roi=None):
+    def __init__(self, emit, roi=None, collect=True):
+        self.collect = collect
         self.emit, self.roi = emit, load_roi(DEFAULT_ROI) if roi is None else roi
         self.roi_profile = selected_roi_profile()
         self.capture = VideoCapture(self.event)
@@ -467,13 +467,13 @@ class Observer:
 
     def run(self):
         loop = asyncio.new_event_loop()
-        samples = SubtitleSampleSink()
+        samples = SubtitleSampleSink() if self.collect else None
         try:
             ocr = RussianOCR()
             self.capture.start()
             self.emit('status', 'Читаю русские субтитры · голос выключен')
             last = 0
-            readings=deque()
+            readings=FrameRate()
             reported=time.monotonic()
             menu_checked=-1000;on_menu=True
             # Wake directly on a captured frame. Timed polling on Windows can
@@ -485,10 +485,9 @@ class Observer:
                 scale, min_height = roi_ocr_options(self.roi_profile)
                 text, boxes, ms = loop.run_until_complete(ocr.recognize(
                     frame, self.roi, scale=scale, min_line_height=min_height))
-                current=time.monotonic(); readings.append(current)
-                while readings and readings[0]<current-2:readings.popleft()
-                if current-reported>=1 and len(readings)>1:
-                    self.emit('read_rate',(len(readings)-1)/(readings[-1]-readings[0]))
+                current=time.monotonic(); readings.record(current)
+                if current-reported>=1:
+                    self.emit('read_rate',readings.value(current))
                     reported=current
                 self.emit('ocr', {'text': text, 'lines': boxes, 'ms': round(ms), 'frame': last})
                 if self.tv_enabled:
@@ -514,18 +513,20 @@ class Observer:
                     tv_cue,self.tv_blocked=tv.update(groups,self.gate.speaker_names,stamp,on_menu,accepted_cues)
                     self.emit('dialogue_visible',bool(named or accepted_cues))
                     # TV lines/crops never become a character training sidecar.
-                    samples.observe(stamp,last,frame,self.roi,' '.join(b for _,b in named),named,accepted_cues,save_image=False)
+                    if samples:samples.observe(stamp,last,frame,self.roi,' '.join(b for _,b in named),named,accepted_cues,save_image=False)
                     if tv_cue and self.tv_enabled:self.emit('tv_subtitle',tv_cue)
                 else:
                     self.tv_captions=None;self.tv_blocked=True;menu_checked=-1000
                     self.emit('dialogue_visible', any(name or len(normalize(body).split())>=3 for name,body in groups))
-                    samples.observe(stamp,last,frame,self.roi,text,groups,accepted_cues)
+                    if samples:samples.observe(stamp,last,frame,self.roi,text,groups,accepted_cues)
                 for accepted in accepted_cues:
                     self.emit('subtitle', accepted)
         except Exception as exc:
+            import logging
+            logging.getLogger('gamevoice').exception('Capture/OCR stopped')
             self.event('error', str(exc))
         finally:
-            samples.close()
+            if samples:samples.close()
             self.capture.close()
             loop.close()
             self.emit('done', None)
@@ -536,8 +537,9 @@ class Observer:
 
 
 class App:
-    def __init__(self, root, cloud=False, provider='openai'):
+    def __init__(self, root, cloud=False, provider='openai', public_mode=False):
         self.root = root
+        self.public_mode = public_mode
         self.events = queue.Queue()
         self.closed = False
         self.pipeline_checked = 0
@@ -548,10 +550,10 @@ class App:
         self.route_log = VoiceRouteLog(CONTROL.parent/'voice-routing', active_session, provider,
                                       lambda value: self.events.put(('notice', value)))
         self.observer = Observer(lambda kind, value: self.events.put(
-            ('capture_error' if kind == 'error' else kind, value)))
+            ('capture_error' if kind == 'error' else kind, value)), collect=not public_mode)
         self.cloud = cloud
         self.provider = provider
-        self.provider_name = 'ElevenLabs' if provider=='elevenlabs' else 'OpenAI'
+        self.provider_name = {'elevenlabs':'ElevenLabs','aitunnel':'AITunnel','inworld':'Inworld'}.get(provider,'OpenAI')
         self.model_id = None
         self.health = ServiceHealth(self.provider_name)
         self.voice_catalog = {}
@@ -571,6 +573,23 @@ class App:
                 self.voice_catalog = voice_catalog()
                 self.voice_options = tuple(self.voice_catalog)
                 worker_type = lambda emit,voice: ElevenLabsSpeechWorker(emit,voice,self.model_id)
+            elif provider=='inworld':
+                from inworld_speech import InworldSpeechWorker, registry, voice_catalog, DEFAULT_MODEL
+                self.model_id = device_settings().get('inworld_model',DEFAULT_MODEL)
+                from inworld_speech import MODEL_LABELS
+                if self.model_id not in MODEL_LABELS:self.model_id=DEFAULT_MODEL
+                self.speakers = registry()
+                self.voice_catalog = voice_catalog()
+                self.voice_options = tuple(self.voice_catalog)
+                worker_type = lambda emit,voice: InworldSpeechWorker(emit,voice,self.model_id)
+            elif provider=='aitunnel':
+                from aitunnel_speech import AITunnelSpeechWorker, registry, VOICES as reserve_voices
+                from elevenlabs_speech import selected_model
+                self.model_id = selected_model()
+                self.speakers = registry()
+                self.voice_catalog = {v:v for v in reserve_voices}
+                self.voice_options = reserve_voices
+                worker_type = lambda emit,voice: AITunnelSpeechWorker(emit,voice,self.model_id)
             else:
                 self.speakers = SpeakerVoices()
                 worker_type = OpenAISpeechWorker
@@ -590,7 +609,7 @@ class App:
             from demo_recording import DemoRecording
             self.demo=DemoRecording(self.observer.capture,self.audio_mixer,lambda *e:self.events.put(e))
             from tv_voice import TVSpeech,TV_VOICE
-            self.tv=TVSpeech(worker_type,self.audio_mixer,TV_VOICE if provider=='elevenlabs' else 'echo',
+            self.tv=TVSpeech(worker_type,self.audio_mixer,('Stepan' if provider=='inworld' else 'daniel' if provider=='aitunnel' else TV_VOICE if provider=='elevenlabs' else 'echo'),
                              lambda message,level:self.events.put(('tv_status',(message,level))))
         else: self.speech = SpeechWorker(lambda *e: self.events.put(e))
         root.title(f'GameVoice — субтитры и голос {self.provider_name}' if cloud else 'GameVoice — русские субтитры')
@@ -607,16 +626,31 @@ class App:
         description = (f'Голос создан ИИ {self.provider_name} · отправляется текст субтитров · API платный' if cloud else
                        'Местный голос Windows · без интернета · аудио игры не захватывается')
         ttk.Label(frame, text=description,wraplength=width-40).pack(anchor='w',pady=6)
+        if public_mode:
+            self.advanced_window=tk.Toplevel(root);self.advanced_window.withdraw()
+            self.advanced_window.title('GameVoice · расширенные настройки')
+            self.advanced_window.geometry('800x690');self.advanced_window.configure(bg='#101827')
+            self.advanced_window.protocol('WM_DELETE_WINDOW',self.hide_advanced)
+            self.advanced_frame=ttk.Frame(self.advanced_window,padding=16);self.advanced_frame.pack(fill='both',expand=True)
+        else:self.advanced_frame=ttk.Frame(frame)
+        controls=self.advanced_frame if public_mode else frame
+        if public_mode:
+            tools=ttk.Frame(frame);tools.pack(fill='x',pady=4)
+            ttk.Button(tools,text='Настройки подключения…',command=self.reconfigure).pack(side='right')
+            self.advanced_on=tk.BooleanVar(value=False)
+            ttk.Checkbutton(tools,text='Расширенные настройки',variable=self.advanced_on,command=self.toggle_advanced).pack(side='left')
         if cloud:
-            provider_row=ttk.Frame(frame); provider_row.pack(fill='x')
+            provider_row=ttk.Frame(controls); provider_row.pack(fill='x')
             ttk.Label(provider_row,text='Озвучка:').pack(side='left')
             self.provider_choice=tk.StringVar(value=self.provider_name)
             provider_picker=ttk.Combobox(provider_row,textvariable=self.provider_choice,
-                values=('OpenAI','ElevenLabs'),state='readonly',width=12)
+                values=('Inworld','ElevenLabs') if public_mode else ('OpenAI','ElevenLabs','AITunnel','Inworld'),state='readonly',width=12)
             provider_picker.pack(side='left',padx=8)
             provider_picker.bind('<<ComboboxSelected>>',self.switch_provider)
-            if provider=='elevenlabs':
+            if provider in ('elevenlabs','aitunnel','inworld'):
                 from elevenlabs_speech import MODEL_LABELS, MODEL_HINTS
+                if provider=='inworld':
+                    from inworld_speech import MODEL_LABELS, MODEL_HINTS
                 ttk.Label(provider_row,text='Режим:').pack(side='left',padx=(8,0))
                 self.model_choice=tk.StringVar(value=MODEL_LABELS[self.model_id])
                 model_picker=ttk.Combobox(provider_row,textvariable=self.model_choice,
@@ -624,7 +658,9 @@ class App:
                 model_picker.pack(side='left',padx=8)
                 model_picker.bind('<<ComboboxSelected>>',self.switch_model)
                 self.model_hint=tk.StringVar(value=MODEL_HINTS[self.model_id])
-                ttk.Label(frame,textvariable=self.model_hint,wraplength=width-40).pack(anchor='w')
+                ttk.Label(controls,textvariable=self.model_hint,wraplength=width-40).pack(anchor='w')
+            if provider=='aitunnel':
+                ttk.Label(frame,text='Резерв AITunnel · готовые голоса · отдельный баланс · клоны ElevenLabs сохраняются',wraplength=width-40).pack(anchor='w')
         self.status = tk.StringVar(value='Запуск изображения…')
         ttk.Label(frame,textvariable=self.status,wraplength=790).pack(anchor='w')
         self.health_text = tk.StringVar()
@@ -652,14 +688,16 @@ class App:
         ttk.Checkbutton(row,text='Озвучивать субтитры',variable=self.voice,command=self.toggle).pack(side='left')
         self.voice_name = tk.StringVar(value=self.voice_label(self.speakers.default_voice) if cloud else 'cedar')
         if cloud:
-            self.voice_picker = ttk.Combobox(row,textvariable=self.voice_name,values=self.voice_options,width=8,state='normal' if provider=='elevenlabs' else 'readonly')
+            voice_row=ttk.Frame(controls) if public_mode else row
+            if public_mode:voice_row.pack(fill='x',pady=4)
+            self.voice_picker = ttk.Combobox(voice_row,textvariable=self.voice_name,values=self.voice_options,width=8,state='normal' if provider=='elevenlabs' else 'readonly')
             self.voice_picker.pack(side='left',padx=8)
             self.voice_picker.bind('<<ComboboxSelected>>', self.update_default_voice)
             self.voice_picker.bind('<Return>', self.update_default_voice)
-            ttk.Button(row,text='Голоса персонажей…',command=self.show_speakers).pack(side='left')
+            ttk.Button(voice_row,text='Голоса персонажей…',command=self.show_speakers).pack(side='left')
         ttk.Button(row,text='Область по умолчанию',command=self.reset_roi).pack(side='right')
         if cloud:
-            tempo_row = ttk.Frame(frame); tempo_row.pack(fill='x',pady=(0,6))
+            tempo_row = ttk.Frame(controls); tempo_row.pack(fill='x',pady=(0,6))
             ttk.Label(tempo_row,text='Скорость речи:').pack(side='left')
             self.speed = tk.StringVar(value=f'{self.speakers.speed:g}')
             picker = ttk.Combobox(tempo_row,textvariable=self.speed,
@@ -678,7 +716,7 @@ class App:
                 values=('Как в Windows',*outputs),state='readonly',width=44)
             output_picker.pack(side='left',padx=8)
             output_picker.bind('<<ComboboxSelected>>',self.update_output)
-            radio_row = ttk.Frame(frame); radio_row.pack(fill='x', pady=(0,4))
+            radio_row = ttk.Frame(controls); radio_row.pack(fill='x', pady=(0,4))
             self.radio_on = tk.BooleanVar(value=False)
             ttk.Checkbutton(radio_row, text='Радио EN → RU · OpenAI', variable=self.radio_on,
                             command=self.toggle_radio).pack(side='left')
@@ -686,7 +724,7 @@ class App:
             ttk.Checkbutton(radio_row,text='ТВ · субтитры без имён',variable=self.tv_on,
                             command=self.toggle_tv).pack(side='left',padx=12)
             ttk.Button(radio_row, text='История эфира…', command=self.show_radio_history).pack(side='right')
-            volumes = ttk.Frame(frame); volumes.pack(fill='x', pady=(0,4))
+            volumes = ttk.Frame(controls); volumes.pack(fill='x', pady=(0,4))
             ttk.Label(volumes, text='Радио:').pack(side='left')
             self.radio_volume = tk.StringVar(value=str(round(float(device_settings().get('radio_volume', .85))*100)))
             rv = ttk.Combobox(volumes, textvariable=self.radio_volume, values=('0','25','50','75','85','100'), width=4, state='readonly')
@@ -697,24 +735,30 @@ class App:
             ov.pack(side='left', padx=5); ov.bind('<<ComboboxSelected>>', self.update_radio_volumes)
             ttk.Label(volumes, text='%  ·  приглушается под голосом', font=('Segoe UI',10)).pack(side='left')
             self.radio_status = tk.StringVar(value='Радио выключено · включайте на разговорной передаче; на песнях выключайте')
-            ttk.Label(frame, textvariable=self.radio_status, wraplength=width-40, font=('Segoe UI',10)).pack(anchor='w')
+            ttk.Label(controls, textvariable=self.radio_status, wraplength=width-40, font=('Segoe UI',10)).pack(anchor='w')
             self.tv_status=tk.StringVar(value='ТВ: выключено · отдельный голос, без сбора образцов')
-            self.tv_label=ttk.Label(frame,textvariable=self.tv_status,wraplength=width-40,font=('Segoe UI',10))
+            self.tv_label=ttk.Label(controls,textvariable=self.tv_status,wraplength=width-40,font=('Segoe UI',10))
             self.tv_label.pack(anchor='w')
         self.metrics = tk.StringVar(value='Жду кадр с карты…')
+        if public_mode:
+            volume_row=ttk.Frame(frame);volume_row.pack(fill='x',pady=4)
+            ttk.Label(volume_row,text='Громкость озвучки:').pack(side='left')
+            self.speech_volume=tk.DoubleVar(value=float(device_settings().get('speech_volume',90)))
+            self.update_volume()
+            ttk.Scale(volume_row,from_=0,to=100,variable=self.speech_volume,command=self.update_volume).pack(side='left',fill='x',expand=True,padx=12)
         if cloud:
-            video_row=ttk.Frame(frame);video_row.pack(fill='x',pady=4)
+            video_row=ttk.Frame(controls);video_row.pack(fill='x',pady=4)
             ttk.Button(video_row,text='Запись видео…',command=self.start_demo).pack(side='left')
             ttk.Button(video_row,text='Остановить видео',command=lambda:self.demo.finish()).pack(side='left',padx=6)
             ttk.Label(video_row,text='Оригинал в видео, %:').pack(side='left')
             self.demo_gain=tk.StringVar(value='30')
             ttk.Combobox(video_row,textvariable=self.demo_gain,values=('10','20','30','40','50'),width=4,state='readonly').pack(side='left')
             self.demo_status=tk.StringVar(value='Видео не записывается · MP4, 720p30 · без микрофона')
-            ttk.Label(frame,textvariable=self.demo_status,wraplength=width-40).pack(anchor='w')
-        ttk.Label(frame,textvariable=self.metrics,wraplength=width-40,font=('Segoe UI',10)).pack(anchor='w')
+            ttk.Label(controls,textvariable=self.demo_status,wraplength=width-40).pack(anchor='w')
+        ttk.Label(controls,textvariable=self.metrics,wraplength=width-40,font=('Segoe UI',10)).pack(anchor='w')
         self.pipeline_status=tk.StringVar(value='')
         if cloud and provider=='elevenlabs':
-            ttk.Label(frame,textvariable=self.pipeline_status,wraplength=width-40,font=('Segoe UI',10)).pack(anchor='w')
+            ttk.Label(controls,textvariable=self.pipeline_status,wraplength=width-40,font=('Segoe UI',10)).pack(anchor='w')
         self.text = tk.Text(frame,height=3,font=('Segoe UI',12),bg='#182438',fg='white',wrap='word',state='disabled')
         self.text.pack(fill='x',pady=8)
         ttk.Label(frame,text='Начатые фразы дочитываются целиком, следующие ждут в очереди.',font=('Segoe UI',10),wraplength=width-40).pack(anchor='w')
@@ -745,19 +789,43 @@ class App:
 
     def switch_model(self,event=None):
         from elevenlabs_speech import MODEL_LABELS, MODEL_HINTS
+        if self.provider=='inworld':
+            from inworld_speech import MODEL_LABELS, MODEL_HINTS
         model=next(key for key,label in MODEL_LABELS.items() if label==self.model_choice.get())
         if self.closed or model==self.model_id:return
         # No capture/player restart: a phrase already queued keeps its original model.
-        try:save_setting('elevenlabs_model',model)
+        try:save_setting('inworld_model' if self.provider=='inworld' else 'elevenlabs_model',model)
         except OSError as exc:
             self.model_choice.set(MODEL_LABELS[self.model_id])
             self.status.set('Не удалось сохранить режим: '+str(exc));return
         self.speech.set_model(model);self.model_id=model
         self.model_hint.set(MODEL_HINTS[model]+' Новые реплики используют этот режим.')
 
-    def switch_provider(self,event=None):
-        provider='elevenlabs' if self.provider_choice.get()=='ElevenLabs' else 'openai'
-        if provider==self.provider or self.closed:return
+    def toggle_advanced(self):
+        if self.advanced_on.get():
+            self.advanced_window.deiconify();self.advanced_window.lift()
+        else:self.advanced_window.withdraw()
+
+    def hide_advanced(self):
+        self.advanced_on.set(False);self.advanced_window.withdraw()
+
+    def update_volume(self,event=None):
+        value=max(0,min(100,self.speech_volume.get()))
+        self.speech.volume=value/100
+        if self.tv:self.tv.worker.volume=value/100
+        # Persist on close rather than doing disk IO for every slider tick.
+
+    def reconfigure(self):
+        self.switch_provider(configure=True)
+
+    def switch_provider(self,event=None,configure=False):
+        provider={'ElevenLabs':'elevenlabs','AITunnel':'aitunnel','Inworld':'inworld'}.get(self.provider_choice.get(),'openai')
+        if self.closed or provider==self.provider and not configure:return
+        if self.public_mode:
+            from consumer_setup import service_key_path
+            from key_store import load_key
+            configure=configure or not load_key(service_key_path(provider))
+            save_setting('provider',provider)
         # Release the exclusive HDMI capture before opening the replacement.
         self.closed=True; self.voice.set(False); self.speech.set_enabled(False)
         if self.tv:self.tv.worker.set_enabled(False)
@@ -777,7 +845,12 @@ class App:
         def finish():
             if task.is_alive():self.root.after(100,finish);return
             for child in self.root.winfo_children():child.destroy()
-            App(self.root,cloud=True,provider=provider)
+            if self.public_mode and configure:
+                from consumer_setup import Setup
+                Setup(self.root,lambda selected:App(self.root,cloud=True,provider=selected,public_mode=True))
+            else:
+                if self.public_mode:save_setting('provider',provider)
+                App(self.root,cloud=True,provider=provider,public_mode=self.public_mode)
         self.root.after(100,finish)
 
     def selected_voice(self, label):
@@ -976,7 +1049,7 @@ class App:
 
     def poll(self):
         if self.closed:return
-        if self.cloud and self.provider=='elevenlabs' and time.monotonic()-self.pipeline_checked>=1:
+        if self.cloud and not self.public_mode and self.provider=='elevenlabs' and time.monotonic()-self.pipeline_checked>=1:
             self.pipeline_checked=time.monotonic()
             from elevenlabs_speech import folder
             from voice_pipeline import atomic_json,utc
@@ -1018,9 +1091,11 @@ class App:
         for _ in range(100):
             try: kind,value = self.events.get_nowait()
             except queue.Empty: break
-            if kind=='voice_route' and self.provider=='elevenlabs' and value.get('model_id'):
+            if kind=='voice_route' and self.provider in ('elevenlabs','aitunnel','inworld') and value.get('model_id'):
                 from elevenlabs_speech import MODEL_LABELS
-                self.health.provider='ElevenLabs '+MODEL_LABELS[value['model_id']].split(' — ')[0]
+                if self.provider=='inworld':
+                    from inworld_speech import MODEL_LABELS
+                self.health.provider=self.provider_name+' '+MODEL_LABELS[value['model_id']].split(' — ')[0]
             self.health.event(kind, value)
             if kind in ('error','notice','status'): self.status.set(value)
             elif kind in ('capture_error', 'speech_error', 'output_error', 'connection_error'):
@@ -1116,6 +1191,9 @@ class App:
             self.root.after(self.ui_clock.next_delay_ms(time.perf_counter()), self.poll)
 
     def close(self):
+        if self.public_mode:
+            try:save_setting('speech_volume',self.speech_volume.get())
+            except OSError:pass
         self.closed=True; self.speech.set_enabled(False); self.root.withdraw()
         if self.tv:self.tv.worker.set_enabled(False)
         def cleanup():

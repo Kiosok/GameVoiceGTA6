@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'work'))
 sys.path.insert(0, str(ROOT/'outputs/GameVoice'))
-MODULES = ['test_voice_pack', 'test_emotion_probe', 'test_elevenlabs',
+MODULES = ['test_player_setup', 'test_inworld_transfer', 'test_subtitle_directions', 'test_gamevoice_control', 'test_inworld', 'test_aitunnel', 'test_voice_pack', 'test_emotion_probe', 'test_elevenlabs',
            'test_elevenlabs_clones', 'test_elevenlabs_v4', 'test_elevenlabs_modes',
            'test_tv_voice', 'test_output_buffer', 'test_voice_pipeline',
            'test_reference_policy', 'test_speaker_voices', 'test_voice_route_log',

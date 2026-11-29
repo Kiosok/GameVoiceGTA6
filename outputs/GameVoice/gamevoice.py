@@ -38,7 +38,8 @@ class ConnectionInterrupted(ConnectionError):
 
 
 def ffmpeg_path():
-    candidates = [shutil.which("ffmpeg"), str(Path(os.environ.get("LOCALAPPDATA", "")) /
+    candidates = [str(Path(getattr(sys, "_MEIPASS", Path(__file__).parent))/"bin/ffmpeg.exe"),
+                  str(Path(sys.executable).parent/"bin/ffmpeg.exe"), shutil.which("ffmpeg"), str(Path(os.environ.get("LOCALAPPDATA", "")) /
                   "Microsoft/WinGet/Links/ffmpeg.exe")]
     for path in candidates:
         if path and Path(path).is_file():

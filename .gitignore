@@ -3,6 +3,7 @@
 !.gitignore
 !.gitattributes
 !README.md
+!GameVoice.cmd
 !requirements-dev.txt
 !docs/
 !docs/*.md
@@ -11,6 +12,8 @@
 !.github/
 !.github/ISSUE_TEMPLATE/
 !.github/ISSUE_TEMPLATE/*.md
+!packaging/
+!packaging/*.iss
 !tools/
 !tools/*.py
 !outputs/

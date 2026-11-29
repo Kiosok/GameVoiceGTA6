@@ -74,6 +74,8 @@ def character_instructions(speaker):
 
 def clean_spoken_text(text):
     """Remove detached OCR marks without removing spoken words such as 'точка'."""
+    from subtitle_directions import strip_language_directions
+    text = strip_language_directions(text)
     text = text.replace('_', ' ').replace('…', '...')
     text = re.sub(r'[\\|<>\[\]{}#*^~`$]', ' ', text)
     text = re.sub(r'\s+([,.!?;:])', r'\1', text)
