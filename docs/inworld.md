@@ -1,5 +1,7 @@
 # Прямой Inworld TTS
 
+[← На главную](../README.md) · [Вся документация](README.md)
+
 Выберите **Inworld** в списке «Озвучка» и включите чтение субтитров.
 Доступны **TTS-2 Flash** (по умолчанию) и **TTS-2**. Используется прямой
 `POST https://api.inworld.ai/v1/audio/speech` с `response_format: pcm`:

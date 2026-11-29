@@ -16,6 +16,7 @@
 !.github/
 !.github/ISSUE_TEMPLATE/
 !.github/ISSUE_TEMPLATE/*.md
+!.github/ISSUE_TEMPLATE/*.yml
 !.github/workflows/
 !.github/workflows/*.yml
 !packaging/

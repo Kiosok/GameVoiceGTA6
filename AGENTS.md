@@ -37,11 +37,11 @@ DirectShow → Windows OCR (ru) → определение говорящего 
 | `outputs/GameVoice/key_store.py` | Хранение ключей через Windows DPAPI. |
 | `outputs/GameVoice/capture_settings.py`, `device_settings.py` | Выбор карты/режима, настройки в `%LOCALAPPDATA%/GameVoice`. |
 | `work/test_*.py` | Тесты (unittest). Остальное в `work/` — личные скрипты, логи, сборки автора; в git не входит. |
-| `tools/` | `run_tests.py`, `build_player.py` (ZIP + Inno Setup), `voice_pack.py` CLI, `gamevoice_control.py`, `render_connection_png.py`, `render_icon.py` (иконка). |
+| `tools/` | `run_tests.py`, `build_player.py` (ZIP + Inno Setup), `voice_pack.py` CLI, `gamevoice_control.py`, `render_connection_png.py`, `render_icon.py` (иконка), `render_screenshot.py` (баннер и скриншоты README). |
 | `tools/dev/` | `GameVoice.cmd` и «Команды GameVoice.txt» — управление рабочей установкой автора (запись, демоны). Не для игрока. |
 | `.github/workflows/release.yml` | Выпуск по тегу `v*`: тесты, LGPL FFmpeg, установщик и ZIP без пакета голосов → Releases. |
 | `packaging/GameVoice.iss` | Inno Setup: установка в профиль пользователя без прав администратора. |
-| `docs/` | Пользовательская и разработческая документация (русский). Схема — `docs/assets/connection.svg` и её PNG для мастера. |
+| `docs/` | Пользовательская и разработческая документация (русский), оглавление — `docs/README.md`. Схема — `docs/assets/connection.svg` и её PNG для мастера. |
 | `outputs/GameVoice/STATUS.md` | Рабочий журнал автора (большой, в git не входит). Читать только хвост при необходимости. |
 
 ## Команды (Windows, PowerShell, из корня репозитория)
@@ -112,6 +112,9 @@ work/venv/Scripts/python.exe tools/build_player.py --runtime ПАПКА --output
 - Иконка (окно, EXE, установщик) рисуется кодом в `tools/render_icon.py` в палитре
   `neon_theme.py`; после правки пересоздайте `docs/assets/icon.png` и `icon.ico`:
   `work/venv/Scripts/python.exe tools/render_icon.py`.
+- Баннер, превью для ссылок и скриншоты мастера и окна в README рисует
+  `tools/render_screenshot.py`: временный LOCALAPPDATA, сеть отключена, карта не
+  открывается, реплики демонстрационные. После изменения окна или темы пересоздайте их.
 
 ## Решения автора (29.11.2026)
 
@@ -127,7 +130,7 @@ work/venv/Scripts/python.exe tools/build_player.py --runtime ПАПКА --output
 
 ## Открытые вопросы
 
-- Публичного релиза ещё нет (workflow выпуска готов, тег не создан); нет иконки и подписи EXE.
+- Публичного релиза ещё нет (workflow выпуска готов, тег не создан); нет подписи EXE.
 - Импортированные клоны созданы из английских образцов: русская подача не проверена.
 - «Запись видео…» использует `libx264`, которого нет в LGPL-сборке FFmpeg выпуска.
 - Будущее: заранее синтезированный пакет реплик (текст субтитра → готовый русский звук).
