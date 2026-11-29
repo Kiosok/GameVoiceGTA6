@@ -34,6 +34,7 @@ from device_settings import load_roi,save_setting,settings as device_settings,ou
 from device_settings import ROI_DEFAULTS, ROI_LABELS, selected_roi_profile, save_roi_profile, roi_ocr_options
 from voice_samples import SubtitleSampleSink
 from video_timing import FrameRate, DeadlineTicker
+import neon_theme as neon
 from service_health import ServiceHealth, COLOURS
 
 WIDTH, HEIGHT = 1280, 720
@@ -613,24 +614,20 @@ class App:
                              lambda message,level:self.events.put(('tv_status',(message,level))))
         else: self.speech = SpeechWorker(lambda *e: self.events.put(e))
         root.title(f'GameVoice — субтитры и голос {self.provider_name}' if cloud else 'GameVoice — русские субтитры')
-        width=min(850,root.winfo_screenwidth()-40)
-        height=min(850 if cloud else 690,root.winfo_screenheight()-60)
-        root.geometry(f'{width}x{height}'); root.minsize(680, 520)
-        self.expanded_preview_size=(width,height)
-        root.configure(bg='#101827')
-        style = ttk.Style(); style.theme_use('clam')
-        for kind in ('TFrame','TLabel','TCheckbutton'):
-            style.configure(kind, background='#101827', foreground='#e5edf7', font=('Segoe UI',11))
-        style.configure('TButton', font=('Segoe UI',11), padding=8)
-        frame = ttk.Frame(root, padding=16); frame.pack(fill='both',expand=True)
-        ttk.Label(frame, text='Русские субтитры → голос', font=('Segoe UI',20,'bold')).pack(anchor='w')
+        # Square window: hiding the video gives its space to the subtitle log.
+        width=height=min(860,root.winfo_screenwidth()-40,root.winfo_screenheight()-60)
+        root.geometry(f'{width}x{height}'); root.minsize(640, 560)
+        neon.apply(root); neon.fade_in(root)
+        self.header = neon.NeonHeader(root, 'GameVoice', 'Русские субтитры → голос', height=120)
+        self.header.pack(fill='x')
+        frame = ttk.Frame(root, padding=(16,10,16,12)); frame.pack(fill='both',expand=True)
         description = (f'Голос создан ИИ {self.provider_name} · отправляется текст субтитров · API платный' if cloud else
                        'Местный голос Windows · без интернета · аудио игры не захватывается')
-        ttk.Label(frame, text=description,wraplength=width-40).pack(anchor='w',pady=6)
+        ttk.Label(frame, text=description,wraplength=width-40,style='Muted.TLabel').pack(anchor='w',pady=(0,4))
         if public_mode:
             self.advanced_window=tk.Toplevel(root);self.advanced_window.withdraw()
             self.advanced_window.title('GameVoice · расширенные настройки')
-            self.advanced_window.geometry('800x690');self.advanced_window.configure(bg='#101827')
+            self.advanced_window.geometry('800x690');self.advanced_window.configure(bg=neon.NIGHT)
             self.advanced_window.protocol('WM_DELETE_WINDOW',self.hide_advanced)
             self.advanced_frame=ttk.Frame(self.advanced_window,padding=16);self.advanced_frame.pack(fill='both',expand=True)
         else:self.advanced_frame=ttk.Frame(frame)
@@ -675,7 +672,7 @@ class App:
         self.preview_button.pack(side='left')
         self.preview_frame=ttk.Frame(frame)
         self.preview_frame.pack(fill='both',expand=True,pady=10)
-        self.canvas = tk.Canvas(self.preview_frame,bg='#070b12',highlightthickness=0,height=190 if cloud else 250)
+        self.canvas = tk.Canvas(self.preview_frame,bg=neon.SHADE,highlightthickness=1,highlightbackground=neon.LINE,height=170 if cloud else 250)
         self.canvas.pack(fill='both',expand=True,pady=10)
         self.canvas.bind('<ButtonPress-1>',self.begin_roi)
         self.canvas.bind('<B1-Motion>',self.drag_roi)
@@ -693,7 +690,7 @@ class App:
         ttk.Label(roi_row,text='Зелёную рамку можно выделить мышью.').pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x',pady=10)
         self.voice = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row,text='Озвучивать субтитры',variable=self.voice,command=self.toggle).pack(side='left')
+        ttk.Checkbutton(row,text='Озвучивать субтитры',variable=self.voice,command=self.toggle,style='Live.TCheckbutton').pack(side='left')
         self.voice_name = tk.StringVar(value=self.voice_label(self.speakers.default_voice) if cloud else 'cedar')
         if cloud:
             voice_row=ttk.Frame(controls) if public_mode else row
@@ -767,9 +764,14 @@ class App:
         self.pipeline_status=tk.StringVar(value='')
         if cloud and provider=='elevenlabs':
             ttk.Label(controls,textvariable=self.pipeline_status,wraplength=width-40,font=('Segoe UI',10)).pack(anchor='w')
-        self.text = tk.Text(frame,height=3,font=('Segoe UI',12),bg='#182438',fg='white',wrap='word',state='disabled')
-        self.text.pack(fill='x',pady=8)
-        ttk.Label(frame,text='Начатые фразы дочитываются целиком, следующие ждут в очереди.',font=('Segoe UI',10),wraplength=width-40).pack(anchor='w')
+        self.animations=tk.BooleanVar(value=neon.motion_enabled())
+        ttk.Checkbutton(controls,text='Анимация оформления',variable=self.animations,
+                        command=self.toggle_animations).pack(anchor='w',pady=(6,0))
+        ttk.Label(frame,text='Распознанные субтитры',style='Heading.TLabel').pack(anchor='w',pady=(8,0))
+        self.text = neon.text_box(frame,height=3,font=('Segoe UI',12),wrap='word',state='disabled')
+        self.text.pack(fill='both',pady=(4,6))
+        self.text_line = 0
+        ttk.Label(frame,text='Начатые фразы дочитываются целиком, следующие ждут в очереди.',style='Muted.TLabel',wraplength=width-40).pack(anchor='w')
         root.protocol('WM_DELETE_WINDOW',self.close)
         self.ocr_ms = 0; self.read_rate=None; self.latency_ms = None; self.latest_id = 0; self.backlog = 0; self.active_tempo = 1.25
         self.preview_image = None
@@ -788,21 +790,14 @@ class App:
         self.root.update_idletasks()
         if visible:
             self.preview_frame.pack(fill='both',expand=True,pady=10,before=self.preview_next)
-            self.root.minsize(680,520)
-            width,height=self.expanded_preview_size
-            self.root.geometry(f'{width}x{height}')
             self.latest_id=0  # Repaint the latest captured frame even if the source is paused.
         else:
-            if self.root.winfo_ismapped():
-                self.expanded_preview_size=(self.root.winfo_width(),self.root.winfo_height())
             children=self.preview_frame.master.pack_slaves()
             self.preview_next=children[children.index(self.preview_frame)+1]
             self.preview_frame.pack_forget()
             self.drag_start=None
-            self.root.minsize(680,1)
-            self.root.update_idletasks()
-            height=self.preview_frame.master.winfo_reqheight()
-            self.root.geometry(f'{self.expanded_preview_size[0]}x{height}')
+        # The window keeps its square size: the subtitle log fills what the video frees.
+        self.text.pack_configure(expand=not visible)
         self.preview_visible=visible
         self.preview_button.configure(text='Скрыть видео' if visible else 'Показать видео')
         if persist:
@@ -937,12 +932,12 @@ class App:
         dialog = tk.Toplevel(self.root)
         self.radio_dialog = dialog
         dialog.title('Радио — оригинал и перевод')
-        dialog.geometry('760x490'); dialog.configure(bg='#101827')
+        dialog.geometry('760x490'); dialog.configure(bg=neon.NIGHT)
         self.radio_texts = {}
         recent = self.radio.history.read()
         for language, title in (('en','Оригинальная речь'), ('ru','Русский перевод')):
             ttk.Label(dialog, text=title).pack(anchor='w', padx=12, pady=5)
-            box = tk.Text(dialog, height=9, wrap='word', bg='#182438', fg='white', font=('Segoe UI',11))
+            box = neon.text_box(dialog, height=9, wrap='word', font=('Segoe UI',11))
             box.pack(fill='both', expand=True, padx=12, pady=(0,5))
             box.insert('end', recent[language]); box.see('end'); box.configure(state='disabled')
             self.radio_texts[language] = box
@@ -979,10 +974,10 @@ class App:
         if self.speaker_dialog and self.speaker_dialog.winfo_exists():
             self.speaker_dialog.lift(); return
         dialog = self.speaker_dialog = tk.Toplevel(self.root)
-        dialog.title('Голоса персонажей'); dialog.configure(bg='#101827')
+        dialog.title('Голоса персонажей'); dialog.configure(bg=neon.NIGHT)
         dialog.geometry('570x440'); dialog.transient(self.root)
         body = ttk.Frame(dialog,padding=14); body.pack(fill='both',expand=True)
-        ttk.Label(body,text='Имя из субтитров → постоянный голос',font=('Segoe UI',13,'bold')).pack(anchor='w')
+        ttk.Label(body,text='Имя из субтитров → постоянный голос',style='Heading.TLabel').pack(anchor='w')
         ttk.Label(body,text='Новые имена добавляются автоматически. Имя вслух не читается.\nБез имени используется голос в основном окне.',wraplength=530).pack(anchor='w',pady=8)
         table = ttk.Treeview(body,columns=('name','voice','bank'),show='headings',height=7,selectmode='browse')
         table.heading('name',text='Персонаж'); table.heading('voice',text=f'Голос {self.provider_name}')
@@ -1032,6 +1027,12 @@ class App:
         self.observer.gate = self.new_gate()
         self.observer.tv_captions=None
         self.status.set('Читаю и озвучиваю русские субтитры' if self.voice.get() else 'Читаю русские субтитры · голос выключен')
+        self.header.set_live(self.voice.get())
+
+    def toggle_animations(self):
+        self.header.set_motion(self.animations.get())
+        try:save_setting('animations',self.animations.get())
+        except OSError:self.status.set('Не удалось сохранить настройку анимации. Текущий режим работает.')
 
     def reset_roi(self):
         self.observer.roi = ROI_DEFAULTS[self.observer.roi_profile]
@@ -1158,7 +1159,9 @@ class App:
                 if self.demo:self.demo.timeline_event({'phase':'subtitle','text':text,'speaker':speaker,
                     'source_stamp':stamp,'at_monotonic':time.monotonic()})
                 display = f'{speaker}: {text}' if speaker else text
-                self.text.configure(state='normal'); self.text.insert('end',display+'\n'); self.text.see('end')
+                self.text_line += 1; tag = f'fresh{self.text_line}'
+                self.text.configure(state='normal'); self.text.insert('end',display+'\n',tag); self.text.see('end')
+                neon.flash(self.text, tag)
                 if int(self.text.index('end-1c').split('.')[0])>80: self.text.delete('1.0','30.0')
                 self.text.configure(state='disabled')
                 dialogue = text

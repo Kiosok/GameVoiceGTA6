@@ -15,7 +15,7 @@ MODULES = ['test_player_setup', 'test_inworld_transfer', 'test_subtitle_directio
            'test_elevenlabs_clones', 'test_elevenlabs_v4', 'test_elevenlabs_modes',
            'test_tv_voice', 'test_output_buffer', 'test_voice_pipeline',
            'test_reference_policy', 'test_speaker_voices', 'test_voice_route_log',
-           'test_openai_speech', 'test_service_health', 'test_speech_tempo']
+           'test_openai_speech', 'test_service_health', 'test_speech_tempo', 'test_neon_theme']
 
 if __name__ == '__main__':
     # Isolate keys, configuration and log rotation from a running GameVoice app.

@@ -16,6 +16,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog
 import webbrowser
 
+import neon_theme as neon
 from device_settings import settings, save_setting, output_names, ROI_LABELS
 from key_store import load_key, save_key
 
@@ -220,18 +221,17 @@ class Setup:
         self.step=0;self.camera_modes={};self.detected=[];self.ocr_ready=None
         config=settings()
         root.title('GameVoice · первая настройка')
-        root.geometry(f'{min(790,root.winfo_screenwidth()-40)}x{min(760,root.winfo_screenheight()-70)}');root.minsize(680,540)
-        root.configure(bg='#f5f7fb')
-        style=ttk.Style()
-        for kind in ('TFrame','TLabel','TCheckbutton'):
-            style.configure(kind,background='#f5f7fb',foreground='#182b40',font=('Segoe UI',11))
-        style.configure('TButton',font=('Segoe UI',11),padding=6)
-        self.frame=ttk.Frame(root,padding=24);self.frame.pack(fill='both',expand=True)
-        ttk.Label(self.frame,text='Настроим GameVoice',font=('Segoe UI',23,'bold')).pack(anchor='w')
-        ttk.Label(self.frame,text='Бета · Windows · консоль с картой захвата',font=('Segoe UI',11)).pack(anchor='w',pady=(4,14))
-        self.heading=tk.StringVar();ttk.Label(self.frame,textvariable=self.heading,font=('Segoe UI',14,'bold')).pack(anchor='w')
-        body=ttk.Frame(self.frame);body.pack(fill='both',expand=True,pady=8)
-        self.body_canvas=tk.Canvas(body,highlightthickness=0,bg='#f5f7fb')
+        side=min(790,root.winfo_screenwidth()-40,root.winfo_screenheight()-70)
+        root.geometry(f'{side}x{side}');root.minsize(640,540)
+        neon.apply(root);neon.fade_in(root)
+        # Header and pages live in one frame: finishing the wizard destroys both.
+        self.frame=ttk.Frame(root);self.frame.pack(fill='both',expand=True)
+        self.header=neon.NeonHeader(self.frame,'GameVoice','Первая настройка',height=120,sign=False);self.header.pack(fill='x')
+        content=ttk.Frame(self.frame,padding=(24,12,24,16));content.pack(fill='both',expand=True)
+        ttk.Label(content,text='Бета · Windows · консоль с картой захвата',style='Muted.TLabel').pack(anchor='w',pady=(0,8))
+        self.heading=tk.StringVar();ttk.Label(content,textvariable=self.heading,style='Heading.TLabel').pack(anchor='w')
+        body=ttk.Frame(content);body.pack(fill='both',expand=True,pady=8)
+        self.body_canvas=tk.Canvas(body,highlightthickness=0,bg=neon.NIGHT)
         scroll=ttk.Scrollbar(body,orient='vertical',command=self.body_canvas.yview)
         scroll.pack(side='right',fill='y');self.body_canvas.pack(side='left',fill='both',expand=True)
         self.body_canvas.configure(yscrollcommand=scroll.set)
@@ -244,11 +244,11 @@ class Setup:
         for _ in range(3):self.pages.append(ttk.Frame(inner))
         self.make_hardware(config);self.make_service(config);self.make_voices()
         self.status=tk.StringVar(value='Подключите карту по USB и включите русские субтитры с именами и фоном.')
-        self.status_label=ttk.Label(self.frame,textvariable=self.status,wraplength=720,foreground='#a56500')
+        self.status_label=ttk.Label(content,textvariable=self.status,wraplength=720,foreground=neon.WARN)
         self.status_label.pack(fill='x',pady=12,side='bottom')
-        buttons=ttk.Frame(self.frame);buttons.pack(fill='x',side='bottom')
+        buttons=ttk.Frame(content);buttons.pack(fill='x',side='bottom')
         self.back=ttk.Button(buttons,text='Назад',command=self.previous);self.back.pack(side='left')
-        self.next=ttk.Button(buttons,text='Далее',command=self.advance);self.next.pack(side='right')
+        self.next=ttk.Button(buttons,text='Далее',command=self.advance,style='Accent.TButton');self.next.pack(side='right')
         self.show(0);root.protocol('WM_DELETE_WINDOW',self.close)
         self.root.after(100,self.discover);self.root.after(100,self.poll)
         self.work(ocr_available,'ocr_check')
@@ -268,8 +268,7 @@ class Setup:
         self.diagram_label=ttk.Label(page,cursor='hand2')
         self.diagram_label.pack(anchor='w',pady=(6,0))
         self.diagram_label.bind('<Button-1>',lambda _:os.startfile(path))
-        ttk.Label(page,text='Нажмите на схему, чтобы открыть её крупнее.',foreground='#52677d',
-                  font=('Segoe UI',9)).pack(anchor='w')
+        ttk.Label(page,text='Нажмите на схему, чтобы открыть её крупнее.',style='Muted.TLabel').pack(anchor='w')
         self.fit_diagram(700)
 
     def fit_diagram(self,width):
@@ -356,7 +355,7 @@ class Setup:
         # Filled by a free read-only account check before the install button.
         self.plan=None;self.plan_token=0;self.install_plan=None;self.eta_deadline=None
         self.plan_info=tk.StringVar(value='Выберите папку пакета — мастер покажет, сколько голосов будет создано и сколько это займёт.')
-        ttk.Label(page,textvariable=self.plan_info,wraplength=710,foreground='#1d4f91').pack(anchor='w',pady=(4,2))
+        ttk.Label(page,textvariable=self.plan_info,wraplength=710,foreground=neon.INFO).pack(anchor='w',pady=(4,2))
         self.recheck=ttk.Button(page,text='Проверить аккаунт снова',command=self.check_plan);self.recheck.pack(anchor='w',pady=(2,6))
         self.label(page,'Загрузка создаёт голоса и занимает слоты вашего аккаунта. Если слотов меньше, чем голосов, сначала ставятся Джейсон, Лусия и персонажи с большим объёмом речи, остальным остаются временные голоса. Повторный запуск продолжает установку, сохраняя уже готовые голоса.')
         self.consent=tk.BooleanVar(value=False)
@@ -364,7 +363,7 @@ class Setup:
         self.consent_button=ttk.Checkbutton(page,text='Разрешаю загрузку образцов и создание голосов в моём аккаунте.',variable=self.consent)
         self.consent_button.pack(anchor='w',pady=8)
         row=ttk.Frame(page);row.pack(fill='x')
-        self.install_button=ttk.Button(row,text='Установить голоса',command=self.install);self.install_button.pack(side='left')
+        self.install_button=ttk.Button(row,text='Установить голоса',command=self.install,style='Accent.TButton');self.install_button.pack(side='left')
         self.cancel_button=ttk.Button(row,text='Остановить',command=self.cancel.set,state='disabled');self.cancel_button.pack(side='left',padx=8)
         row=ttk.Frame(page);row.pack(fill='x',pady=12)
         self.progress=ttk.Progressbar(row,maximum=1);self.progress.pack(side='left',fill='x',expand=True)
@@ -394,12 +393,14 @@ class Setup:
         self.work(check,'preview')
 
     def set_status(self,text,error=False,good=False):
-        self.status.set(text);self.status_label.configure(foreground='#b42318' if error else '#15805b' if good else '#a56500')
+        self.status.set(text);self.status_label.configure(foreground=neon.BAD if error else neon.GOOD if good else neon.WARN)
 
     def show(self,step):
         for page in self.pages:page.pack_forget()
+        direction=(step>self.step)-(step<self.step)
         self.step=step;self.pages[step].pack(fill='both',expand=True,pady=8)
         self.body_canvas.yview_moveto(0)
+        neon.slide_in(self.body_canvas,self.body_item,direction);self.header.set_step(step,3)
         self.heading.set(('1 из 3 · Изображение и звук','2 из 3 · Сервис озвучки','3 из 3 · Голоса персонажей')[step])
         self.back.configure(state='disabled' if step==0 else 'normal')
         self.next.configure(text='Начать играть' if step==2 else 'Далее')
