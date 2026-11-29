@@ -63,6 +63,74 @@ class PlayerSetupTests(unittest.TestCase):
             import_voices('inworld','unused',lambda *a:None,stop)
         self.assertNotEqual(paths[0],paths[1]);self.assertNotIn('account-A-key',str(paths[0]))
 
+    def test_partial_install_reports_characters_left_on_temporary_voices(self):
+        from contextlib import nullcontext
+        stop=threading.Event();plans=[]
+        def migrate(directory,path,api,**kwargs):
+            kwargs['plan']({'order':['Джейсон'],'create':['Джейсон']})
+            return {'voices':{'Джейсон':{}},'skipped':['Кайл']}
+        with patch('voice_pack.read_pack',return_value={'pack_id':'abc','voices':[{},{}]}), \
+             patch('consumer_setup.load_key',return_value='key'), \
+             patch('voice_pipeline.InstanceLock',return_value=nullcontext()), \
+             patch('inworld_pack.API'),patch('inworld_pack.migrate',side_effect=migrate),patch('inworld_pack.install') as install:
+            result=import_voices('inworld','unused',lambda *a:None,stop,plan=plans.append)
+        self.assertEqual(result,{'installed':1,'total':2,'skipped':['Кайл']})
+        self.assertEqual(len(plans),1);install.assert_called_once()
+
+    def test_preview_is_read_only_and_needs_saved_key(self):
+        from consumer_setup import preview_voices
+        with patch('voice_pack.read_pack',return_value={'pack_id':'abc','voices':[{}]}),patch('consumer_setup.load_key',return_value=''):
+            with self.assertRaisesRegex(ValueError,'ключ'):preview_voices('inworld','unused')
+        with patch('voice_pack.read_pack',return_value={'pack_id':'abc','voices':[{}]}), \
+             patch('consumer_setup.load_key',return_value='key'),patch('inworld_pack.API'), \
+             patch('inworld_pack.preview',return_value={'create':[]}) as preview, \
+             patch('inworld_pack.migrate') as migrate:
+            self.assertEqual(preview_voices('inworld','unused'),{'create':[]})
+        preview.assert_called_once();migrate.assert_not_called()
+
+    def test_plan_text_names_created_voices_free_slots_time_and_skipped(self):
+        from consumer_setup import plan_text,remaining_seconds,duration_text
+        plan={'provider':'inworld','order':['Джейсон','Лусия','Брайан'],'create':['Лусия','Брайан'],'ready':1,
+              'skipped':['Кайл','Кэл'],'free':2,'seconds':64,'blocked':None}
+        text=plan_text(plan)
+        for part in ('В пакете голосов: 5','Будет создано: 2','Свободных слотов в аккаунте: 2',
+                     'около 2 мин','32 секунд','Кайл, Кэл','Уже есть в аккаунте'):
+            self.assertIn(part,text)
+        self.assertEqual(remaining_seconds(plan,0),64);self.assertEqual(remaining_seconds(plan,2),32)
+        self.assertEqual(remaining_seconds(plan,3),0)
+        self.assertEqual(duration_text(59),'меньше минуты');self.assertEqual(duration_text(61),'около 2 мин')
+        blocked=dict(plan,blocked='Not enough custom voice capacity; nothing uploaded')
+        self.assertIn('нет свободных слотов',plan_text(blocked))
+
+    def test_ocr_button_installs_capability_elevated_then_rechecks(self):
+        from consumer_setup import install_ocr,OCR_CAPABILITY
+        calls=[]
+        def run(program,arguments):calls.append((program,arguments));return 0
+        self.assertEqual(install_ocr(run=run,check=lambda:True),{'ready':True,'restart':False})
+        program,arguments=calls[0]
+        self.assertTrue(Path(program).is_absolute());self.assertTrue(program.lower().endswith('powershell.exe'))
+        self.assertIn("Add-WindowsCapability -Online -Name '"+OCR_CAPABILITY+"'",arguments)
+        self.assertEqual(OCR_CAPABILITY,'Language.OCR~~~ru-RU~0.0.1.0')
+        self.assertEqual(install_ocr(run=lambda *a:3010,check=lambda:False),{'ready':False,'restart':True})
+        with self.assertRaisesRegex(ValueError,'отменена'):install_ocr(run=lambda *a:None,check=lambda:True)
+        with self.assertRaisesRegex(ValueError,'код 1'):install_ocr(run=lambda *a:1,check=lambda:True)
+
+    def test_connection_picture_is_found_and_bundled(self):
+        import sys
+        from consumer_setup import asset
+        from PIL import Image
+        path=asset('connection.png')
+        with Image.open(path) as image:self.assertEqual(image.size,(1120,650))
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+        import build_player
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);runtime=root/'runtime';target=root/'payload'
+            (runtime/'bin').mkdir(parents=True);(runtime/'licenses').mkdir();target.mkdir()
+            (runtime/'bin/ffmpeg.exe').write_bytes(b'fake');(runtime/'licenses/LICENSE.txt').write_text('LGPL',encoding='utf8')
+            build_player.prepare_assets(target,runtime)
+            self.assertEqual((target/'assets/connection.png').read_bytes(),path.read_bytes())
+            self.assertFalse((target/'voices').exists())
+
     def test_player_observer_does_not_attach_sample_collector(self):
         from subtitle_voice import Observer
         observer=Observer(lambda *args:None,collect=False)

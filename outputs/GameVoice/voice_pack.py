@@ -17,8 +17,54 @@ import uuid
 from elevenlabs_clones import create_ivc, references
 from pipeline_install import API
 from reference_policy import require_minimum_audio
-from speaker_voices import speaker_key
+from speaker_voices import GENDERS, speaker_key
 from voice_pipeline import atomic_json, load
+
+# Main characters are installed first when the account has fewer free slots.
+MAIN_CHARACTERS = ('джейсон', 'лусия')
+INWORLD_PAUSE = 32  # seconds between Inworld clone requests (service rate limit)
+CREATE_SECONDS = 15  # rough upload and processing time of one voice
+
+
+def install_order(voices):
+    """Джейсон, Лусия, then the characters with the most prepared clean speech."""
+    rank = {key: index for index, key in enumerate(MAIN_CHARACTERS)}
+    return sorted(voices, key=lambda v: (rank.get(speaker_key(v['name']), len(rank)),
+                                         -float(v.get('clean_speech_seconds', 0)), speaker_key(v['name'])))
+
+
+def choose(ordered, needs_slot, free):
+    """Keep already created voices; fill free slots by priority; the rest stay temporary."""
+    chosen, skipped = [], []
+    for item in ordered:
+        if needs_slot(item):
+            if free is not None and free <= 0:
+                skipped.append(item); continue
+            if free is not None:
+                free -= 1
+        chosen.append(item)
+    return chosen, skipped
+
+
+def estimate_seconds(provider, count):
+    """Approximate time for creating `count` voices; reused voices are instant."""
+    return max(0, count)*(max(INWORLD_PAUSE, CREATE_SECONDS) if provider == 'inworld' else CREATE_SECONDS)
+
+
+def summary(provider, order, create, skipped, free):
+    """Plain plan shown before the install button and used for remaining time."""
+    return {'provider': provider, 'order': list(order), 'create': list(create),
+            'ready': len(order)-len(create), 'skipped': list(skipped), 'free': free,
+            'seconds': estimate_seconds(provider, len(create))}
+
+
+def selection(state, chosen, skipped, pack):
+    """Installable copy: only this run's ready voices; the journal keeps the rest."""
+    result = dict(state)
+    result['voices'] = {key: state['voices'][key] for key in chosen}
+    result['skipped'] = list(skipped)
+    result['genders'] = dict(pack.get('genders', {}))
+    return result
 
 
 def sha(raw):
@@ -65,6 +111,13 @@ def read_pack(directory):
             paths.append(path)
         files, _ = references(paths)
         require_minimum_audio(files)
+    # Optional hint for temporary voices. Kept outside `voices`, so it does not
+    # change pack_id or the remote markers of voices created from this pack.
+    genders = value.get('genders', {})
+    if (not isinstance(genders, dict) or len(genders) > 200 or
+            any(not isinstance(name, str) or not 1 <= len(name) <= 48 or not speaker_key(name)
+                or gender not in GENDERS for name, gender in genders.items())):
+        raise ValueError('Invalid character genders.')
     return value
 
 
@@ -125,8 +178,8 @@ def list_voices(api):
     raise ValueError('Voice catalog pagination limit exceeded.')
 
 
-def import_pack(directory, state_root, api, *, retry_rejected=False, progress=None, cancel=None):
-    """Caller holds InstanceLock. No synthesis, deletes, edits, or blind POST retry."""
+def survey_pack(directory, state_root, api, *, retry_rejected=False):
+    """Free read-only account check shared by the preview and the import. No uploads."""
     pack = read_pack(directory)
     user = api.request('GET', '/v1/user')
     if not user.get('user_id') or not user.get('workspace_id'):
@@ -139,7 +192,7 @@ def import_pack(directory, state_root, api, *, retry_rejected=False, progress=No
     remote = list_voices(api)
     by_id = {v['voice_id']: v for v in remote}
     candidates = []
-    for item in pack['voices']:
+    for item in install_order(pack['voices']):
         identity = speaker_key(item['name'])
         marker = 'GameVoice pack ' + pack['pack_id'] + ' ' + sha(identity.encode())[:16]
         matches = [v for v in remote if v.get('description') == marker and v.get('category') == 'cloned']
@@ -153,14 +206,43 @@ def import_pack(directory, state_root, api, *, retry_rejected=False, progress=No
         if previous.get('state') == 'rejected' and not retry_rejected:
             raise ValueError('Explicit --retry-rejected is required: ' + item['name'])
         candidates.append((item, identity, marker, matches[0] if matches else None, previous))
-    missing = sum(not match and old.get('state') != 'ready' for _, _, _, match, old in candidates)
+    needs_slot = lambda row: not row[3] and row[4].get('state') != 'ready'
+    missing = sum(map(needs_slot, candidates))
     plan = user['subscription']
-    if missing and (plan.get('can_use_instant_voice_cloning') is not True or
-                    int(plan['voice_limit'])-int(plan['voice_slots_used']) < missing):
-        raise ValueError(f'Account needs IVC access and {missing} free voice slots. Nothing was uploaded.')
+    slots = max(0, int(plan['voice_limit'])-int(plan['voice_slots_used']))
     budget = plan.get('max_voice_add_edits')
-    if missing and budget is not None and budget-int(plan.get('voice_add_edit_counter', 0)) < missing:
-        raise ValueError('Insufficient voice creation quota. Nothing was uploaded.')
+    quota = None if budget is None else max(0, int(budget)-int(plan.get('voice_add_edit_counter', 0)))
+    free = slots if quota is None else min(slots, quota)
+    chosen, skipped = choose(candidates, needs_slot, free)
+    blocked = None
+    if missing and plan.get('can_use_instant_voice_cloning') is not True:
+        blocked = f'Account needs IVC access and {missing} free voice slots. Nothing was uploaded.'
+    elif not chosen:
+        blocked = ('Insufficient voice creation quota. Nothing was uploaded.' if quota is not None and quota < slots
+                   else 'Account has no free voice slots. Nothing was uploaded.')
+    return {'pack': pack, 'path': path, 'state': state, 'chosen': chosen, 'skipped': skipped,
+            'blocked': blocked, 'summary': summary('elevenlabs', [row[0]['name'] for row in chosen],
+                [row[0]['name'] for row in chosen if needs_slot(row)],
+                [row[0]['name'] for row in skipped], free)}
+
+
+def preview_pack(directory, state_root, api, *, retry_rejected=False):
+    """What the install button will do: voices to create, free slots, time."""
+    survey = survey_pack(directory, state_root, api, retry_rejected=retry_rejected)
+    return dict(survey['summary'], blocked=survey['blocked'])
+
+
+def import_pack(directory, state_root, api, *, retry_rejected=False, progress=None, cancel=None, plan=None):
+    """Caller holds InstanceLock. No synthesis, deletes, edits, or blind POST retry.
+
+    With fewer free slots than missing voices, main characters are created first
+    and the rest are skipped (they keep temporary voices) instead of failing.
+    """
+    survey = survey_pack(directory, state_root, api, retry_rejected=retry_rejected)
+    if survey['blocked']:
+        raise ValueError(survey['blocked'])
+    path, state, candidates = survey['path'], survey['state'], survey['chosen']
+    if plan:plan(survey['summary'])
     for index,(item, identity, marker, match, old) in enumerate(candidates):
         if cancel and cancel.is_set():raise InterruptedError('Установка остановлена. Можно продолжить позже.')
         if progress:progress(index,len(candidates),item['name'])
@@ -193,7 +275,8 @@ def import_pack(directory, state_root, api, *, retry_rejected=False, progress=No
         if record['state'] != 'ready':
             raise ValueError('ElevenLabs requires voice verification: ' + item['name'])
         if progress:progress(index+1,len(candidates),item['name'])
-    return state
+    return selection(state, [row[1] for row in candidates],
+                     [row[0]['name'] for row in survey['skipped']], survey['pack'])
 
 
 def install_assignments(state, app_dir):
@@ -213,6 +296,10 @@ def install_assignments(state, app_dir):
         entries[identity] = {'name': record['name'], 'voice': record['voice_id'], 'manual': True}
         data.setdefault('aliases', {}).pop(identity, None)
     data['speakers'] = list(entries.values())
+    if state.get('genders'):
+        # Lets skipped characters get a temporary voice of the right gender.
+        data['genders'] = {**data.get('genders', {}),
+                           **{speaker_key(name): gender for name, gender in state['genders'].items()}}
     if path.exists():
         shutil.copyfile(path, path.with_name('elevenlabs-voices.before-pack-' + uuid.uuid4().hex[:8] + '.json'))
     atomic_json(path, data)

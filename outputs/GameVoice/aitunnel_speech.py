@@ -21,6 +21,7 @@ def key_path():
 
 def registry():
     result = SpeakerVoices(folder()/'aitunnel-voices.json', voices=VOICES,
+        voice_genders={v: 'female' if v in FEMALE else 'male' for v in VOICES},
         seeds={'джейсон': ('Джейсон', 'roger'), 'лусия': ('Лусия', 'sarah'),
                **{speaker_key(n): (n, 'sarah') for n in FEMALE_ROLES}})
     # Preserve known spellings, without importing ElevenLabs voice assignments.

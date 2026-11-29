@@ -43,7 +43,8 @@ def main():
                                 retry_rejected=args.retry_rejected)
             if args.install:
                 install_assignments(state, args.app_dir)
-            print(json.dumps({'ready': len(state['voices']), 'installed': args.install}))
+            print(json.dumps({'ready': len(state['voices']), 'skipped': len(state['skipped']),
+                              'installed': args.install}))
         except Exception as exc:
             print(json.dumps({'error': str(exc).replace(api.key, '[key]')[:300]}, ensure_ascii=True))
             return 1

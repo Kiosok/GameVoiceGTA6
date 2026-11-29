@@ -51,6 +51,51 @@ class SpeakerTests(unittest.TestCase):
         self.assertEqual(resolve_speaker_key('Брайан',{'брайаи','брайай'}),'брайан')
         self.assertEqual(resolve_speaker_key('Полицейский 2',{'полицейский 1'}),'полицейский 2')
 
+    def inworld_registry(self, path):
+        from inworld_speech import DEFAULT_VOICES, VOICE_GENDERS
+        return SpeakerVoices(path, voices=tuple(DEFAULT_VOICES), fallback_voices=tuple(DEFAULT_VOICES),
+                             voice_genders=VOICE_GENDERS, seeds={'джейсон':('Джейсон','Dmitry'),'лусия':('Лусия','Yulia')})
+
+    def test_temporary_voices_keep_known_gender_even_when_pool_runs_out(self):
+        from inworld_speech import VOICE_GENDERS
+        with tempfile.TemporaryDirectory() as tmp:
+            registry=self.inworld_registry(Path(tmp)/'voices.json')
+            self.assertEqual(registry.voice_for('Линда'),'Polina')
+            self.assertEqual(registry.voice_for('Вики'),'Alyona')
+            # Unknown names take free voices in order; that may exhaust male voices.
+            for name in ('Аарон','Бетти','Гарри','Дейл','Ева','Жора','Зоя','Иса'):registry.voice_for(name)
+            for name in ('Брайан','Кайл','Охранник','Полицейский','Маттиа'):
+                self.assertEqual(VOICE_GENDERS[registry.voice_for(name)],'male',name)
+            for name in ('Охранница','Туристка'):
+                self.assertEqual(VOICE_GENDERS[registry.voice_for(name)],'female',name)
+            self.assertEqual(registry.voice_for('Неизвестный Пятый'),'Dmitry')  # unknown: previous default
+
+    def test_pack_gender_hint_applies_and_survives_restart(self):
+        from inworld_speech import VOICE_GENDERS
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'voices.json'
+            registry=self.inworld_registry(path);registry.genders['фрэнки']='female';registry.save()
+            restarted=self.inworld_registry(path)
+            self.assertEqual(restarted.genders,{'фрэнки':'female'})
+            self.assertEqual(VOICE_GENDERS[restarted.voice_for('Фрэнки')],'female')
+
+    def test_unknown_gender_and_ungendered_pools_keep_previous_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            registry=SpeakerVoices(Path(tmp)/'voices.json')
+            self.assertEqual(registry.voice_for('Брайан'),'ash')
+            self.assertEqual(registry.voice_for('Прохожий'),'coral')
+
+    def test_reserved_temporary_voice_falls_back_within_gender(self):
+        from elevenlabs_speech import DEFAULT_VOICES, VOICE_GENDERS
+        rachel,elli=DEFAULT_VOICES['Rachel'],DEFAULT_VOICES['Elli']
+        with tempfile.TemporaryDirectory() as tmp:
+            registry=SpeakerVoices(Path(tmp)/'voices.json',voices=tuple(DEFAULT_VOICES.values()),allow_voice_ids=True,
+                fallback_voices=tuple(DEFAULT_VOICES.values()),voice_genders=VOICE_GENDERS,
+                seeds={'охранница':('Охранница',rachel)})
+            registry.assign('Мэри',rachel)
+            self.assertEqual(registry.voice_for('Охранница'),elli)
+            self.assertEqual(registry.voice_for('Охранник'),DEFAULT_VOICES['George'])
+
     def accept(self, gate, text, start):
         result=None
         for offset in (0,.05,.1,.15,.2):

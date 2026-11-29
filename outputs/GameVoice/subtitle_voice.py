@@ -616,6 +616,7 @@ class App:
         width=min(850,root.winfo_screenwidth()-40)
         height=min(850 if cloud else 690,root.winfo_screenheight()-60)
         root.geometry(f'{width}x{height}'); root.minsize(680, 520)
+        self.expanded_preview_size=(width,height)
         root.configure(bg='#101827')
         style = ttk.Style(); style.theme_use('clam')
         for kind in ('TFrame','TLabel','TCheckbutton'):
@@ -667,7 +668,14 @@ class App:
         self.health_label = ttk.Label(frame, textvariable=self.health_text,
             wraplength=width-40, font=('Segoe UI', 11, 'bold'))
         if cloud: self.health_label.pack(anchor='w', fill='x', pady=(4,0))
-        self.canvas = tk.Canvas(frame,bg='#070b12',highlightthickness=0,height=190 if cloud else 250)
+        preview_row=ttk.Frame(frame);preview_row.pack(fill='x',pady=(4,0))
+        self.preview_visible=True
+        self.preview_button=ttk.Button(preview_row,text='Скрыть видео',
+            command=lambda:self.set_preview_visible(not self.preview_visible))
+        self.preview_button.pack(side='left')
+        self.preview_frame=ttk.Frame(frame)
+        self.preview_frame.pack(fill='both',expand=True,pady=10)
+        self.canvas = tk.Canvas(self.preview_frame,bg='#070b12',highlightthickness=0,height=190 if cloud else 250)
         self.canvas.pack(fill='both',expand=True,pady=10)
         self.canvas.bind('<ButtonPress-1>',self.begin_roi)
         self.canvas.bind('<B1-Motion>',self.drag_roi)
@@ -675,7 +683,7 @@ class App:
         self.drag_start = None
         self.rect = None
         self.preview_size = (1,1)
-        roi_row=ttk.Frame(frame); roi_row.pack(fill='x')
+        roi_row=ttk.Frame(self.preview_frame); roi_row.pack(fill='x')
         ttk.Label(roi_row,text='Размер субтитров:').pack(side='left')
         self.roi_profile=tk.StringVar(value=ROI_LABELS[self.observer.roi_profile])
         roi_picker=ttk.Combobox(roi_row,textvariable=self.roi_profile,
@@ -771,7 +779,35 @@ class App:
         # Poll twice per camera interval to pick up newly arriving frames.
         # Deadlines compensate for render/event time; never redraw duplicates.
         self.ui_clock = DeadlineTicker(2 * CAPTURE_FPS, time.perf_counter())
+        if not device_settings().get('preview_visible',False):
+            self.set_preview_visible(False,persist=False)
         self.observer.start(); self.poll()
+
+    def set_preview_visible(self, visible, persist=True):
+        if self.closed or visible==self.preview_visible:return
+        self.root.update_idletasks()
+        if visible:
+            self.preview_frame.pack(fill='both',expand=True,pady=10,before=self.preview_next)
+            self.root.minsize(680,520)
+            width,height=self.expanded_preview_size
+            self.root.geometry(f'{width}x{height}')
+            self.latest_id=0  # Repaint the latest captured frame even if the source is paused.
+        else:
+            if self.root.winfo_ismapped():
+                self.expanded_preview_size=(self.root.winfo_width(),self.root.winfo_height())
+            children=self.preview_frame.master.pack_slaves()
+            self.preview_next=children[children.index(self.preview_frame)+1]
+            self.preview_frame.pack_forget()
+            self.drag_start=None
+            self.root.minsize(680,1)
+            self.root.update_idletasks()
+            height=self.preview_frame.master.winfo_reqheight()
+            self.root.geometry(f'{self.expanded_preview_size[0]}x{height}')
+        self.preview_visible=visible
+        self.preview_button.configure(text='Скрыть видео' if visible else 'Показать видео')
+        if persist:
+            try:save_setting('preview_visible',visible)
+            except OSError:self.status.set('Не удалось сохранить вид окна. Текущий режим работает.')
 
     def voice_label(self, voice):
         return next((name for name,identifier in self.voice_catalog.items() if identifier==voice),voice)
@@ -1138,7 +1174,7 @@ class App:
             self.tv.tick(self.tv_on.get() and self.voice.get(),self.observer.tv_blocked,
                          self.speech.output_device_name,self.speech.speed,self.speech.catch_up,self.model_id,
                          reason=self.observer.tv_captions.reason if self.observer.tv_captions else 'menu')
-        item=self.observer.capture.snapshot()
+        item=self.observer.capture.snapshot() if self.preview_visible else None
         if item and item[0]!=self.latest_id and not self.drag_start:
             render_started = time.perf_counter()
             self.latest_id=item[0]
@@ -1183,7 +1219,8 @@ class App:
             actual=f'{self.read_rate:.1f}' if self.read_rate is not None else '…'
             capture_fps = self.observer.capture.measured_fps(now)
             preview_fps = self.preview_rate.value(now)
-            self.metrics.set(f'720p · карта {capture_fps:.1f} · окно {preview_fps:.1f} кадр/с · чтение {actual}/{OCR_FPS} в с · OCR {self.ocr_ms} мс · голос: {delay}' +
+            preview_status=f'окно {preview_fps:.1f} кадр/с' if self.preview_visible else 'видео скрыто'
+            self.metrics.set(f'720p · карта {capture_fps:.1f} · {preview_status} · чтение {actual}/{OCR_FPS} в с · OCR {self.ocr_ms} мс · голос: {delay}' +
                              (f' · очередь {self.backlog} · {self.active_tempo:g}×' if self.cloud else '')+
                              (f' · буфер звука {audio_output["latency_ms"]} мс · сбоев {audio_output["underflows"]}'
                               if self.audio_mixer and audio_output['latency_ms'] is not None else ''))
@@ -1241,9 +1278,10 @@ def main():
     parser.add_argument('--folder',default='work/subtitle-probe')
     parser.add_argument('--openai',action='store_true')
     parser.add_argument('--elevenlabs',action='store_true')
+    parser.add_argument('--compact',action='store_true',help='Минималистичное окно с отдельными расширенными настройками')
     args=parser.parse_args()
     if args.probe: return probe(args.probe,args.folder)
     root=tk.Tk(); App(root,cloud=args.openai or args.elevenlabs,
-        provider='elevenlabs' if args.elevenlabs else 'openai'); root.mainloop(); return 0
+        provider='elevenlabs' if args.elevenlabs else 'openai',public_mode=args.compact); root.mainloop(); return 0
 
 if __name__=='__main__': sys.exit(main())

@@ -155,6 +155,74 @@ class PackTests(unittest.TestCase):
         self.assertNotIn('PRIVATE_OWNER_ID', json.dumps(exported))
         self.assertNotIn('reference_file', exported['voices'][0])
 
+    def use_cast(self, seconds):
+        self.voices = [{'name': name, 'clean_speech_seconds': value,
+                        'samples': [{'path': 'sample.wav', 'sha256': self.digest}]} for name, value in seconds.items()]
+        self.write_manifest()
+
+    def test_few_slots_install_main_characters_then_most_speech(self):
+        self.use_cast({'Character': 60, 'Лусия': 60, 'Small': 61, 'Джейсон': 60, 'Big': 90})
+        self.api.user['subscription']['voice_limit'] = 3
+        created = []
+        original = self.api.create
+        self.api.create = lambda name, files, marker: created.append(name) or original(name, files, marker)
+        result = self.run_import()
+        self.assertEqual(created, ['GameVoice — Джейсон', 'GameVoice — Лусия', 'GameVoice — Big'])
+        self.assertEqual(result['skipped'], ['Small', 'Character'])
+        self.assertEqual(set(result['voices']), {speaker_key(n) for n in ('Джейсон', 'Лусия', 'Big')})
+        app = self.root/'app'
+        install_assignments(result, app)
+        speakers = json.loads((app/'elevenlabs-voices.json').read_text(encoding='utf8'))['speakers']
+        self.assertEqual({s['name'] for s in speakers}, {'Джейсон', 'Лусия', 'Big'})
+        # Freed slots later: the next run adds the rest without recreating anything.
+        self.api.user['subscription'].update(voice_limit=5, voice_slots_used=3)
+        again = self.run_import()
+        self.assertEqual(self.api.posts, 5)
+        self.assertEqual(again['skipped'], [])
+        self.assertEqual(len(again['voices']), 5)
+
+    def test_preview_counts_slots_and_time_without_uploading(self):
+        from voice_pack import preview_pack, CREATE_SECONDS
+        self.use_cast({'Character': 60, 'Лусия': 60, 'Джейсон': 60})
+        self.api.user['subscription'].update(voice_limit=4, voice_slots_used=2)
+        plan = preview_pack(self.pack, self.root/'state', self.api)
+        self.assertEqual(self.api.posts, 0)
+        self.assertEqual((plan['create'], plan['skipped'], plan['free'], plan['ready']),
+                         (['Джейсон', 'Лусия'], ['Character'], 2, 0))
+        self.assertEqual(plan['seconds'], 2*CREATE_SECONDS)
+        self.assertIsNone(plan['blocked'])
+        self.assertFalse((self.root/'state').exists())
+
+    def test_reused_voices_do_not_need_slots(self):
+        self.run_import()
+        self.api.user['subscription'].update(voice_limit=1, voice_slots_used=1)
+        result = self.run_import()
+        self.assertEqual((self.api.posts, result['skipped']), (1, []))
+
+    def test_creation_quota_limits_the_selection(self):
+        self.use_cast({'Character': 60, 'Джейсон': 60})
+        self.api.user['subscription'].update(max_voice_add_edits=5, voice_add_edit_counter=4)
+        result = self.run_import()
+        self.assertEqual((self.api.posts, list(result['voices']), result['skipped']), (1, ['джейсон'], ['Character']))
+        self.api.user['subscription']['voice_add_edit_counter'] = 5
+        self.api.voices.clear(); self.api.user['workspace_id'] = 'other'
+        with self.assertRaisesRegex(ValueError, 'quota'):
+            self.run_import()
+
+    def test_optional_genders_keep_pack_id_and_reach_assignments(self):
+        manifest = json.loads((self.pack/'manifest.json').read_text(encoding='utf8'))
+        manifest['genders'] = {'Character': 'female', 'Фрэнки': 'male'}
+        atomic_json(self.pack/'manifest.json', manifest)
+        self.assertEqual(read_pack(self.pack)['pack_id'], pack_digest(self.voices))
+        app = self.root/'app'
+        install_assignments(self.run_import(), app)
+        data = json.loads((app/'elevenlabs-voices.json').read_text(encoding='utf8'))
+        self.assertEqual(data['genders'], {speaker_key('Character'): 'female', 'фрэнки': 'male'})
+        manifest['genders'] = {'Character': 'robot'}
+        atomic_json(self.pack/'manifest.json', manifest)
+        with self.assertRaisesRegex(ValueError, 'genders'):
+            read_pack(self.pack)
+
 
 if __name__ == '__main__':
     unittest.main()

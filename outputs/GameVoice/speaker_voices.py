@@ -24,6 +24,13 @@ ROLE_NAMES = (*FEMALE_ROLES,'Охранник','Сотрудник','Сотру�
               'Бездомный','Бездомные','Охранники','Сотрудники','Сотрудники полиции',
               'Незнакомцы','Полицейские','Туристы','Продавцы','Механики','Заложник','Заложники')
 ROLE_KEYS = {name.casefold() for name in ROLE_NAMES}
+FEMALE_ROLE_KEYS = {name.casefold() for name in FEMALE_ROLES}
+GENDERS = ('female', 'male')
+# Characters whose gender is certain. Only used to pick a temporary voice;
+# a voice pack can add more names in its optional "genders" map.
+KNOWN_GENDERS = {**dict.fromkeys(('джейсон','брайан','эндрю','кайл','кэл','буби','рауль','донни',
+                                  'луис','маттиа','мозес','кентон'),'male'),
+                 **dict.fromkeys(('лусия','линда','вики'),'female')}
 
 
 def speaker_key(name):
@@ -173,9 +180,11 @@ class AcceptedSubtitle:
 
 class SpeakerVoices:
     def __init__(self, path=None, voices=VOICES, seeds=None, allow_voice_ids=False,
-                 fallback_voices=None):
+                 fallback_voices=None, voice_genders=None):
         self.available_voices = tuple(voices)
         self.allow_voice_ids = allow_voice_ids
+        # voice -> female/male for the temporary pool; unknown voices fit anyone.
+        self.voice_genders = dict(voice_genders or {})
         # A provider catalog can include other characters' clones. Only an
         # explicit fallback pool may be used to allocate unknown identities.
         self.fallback_voices = tuple(fallback_voices) if fallback_voices is not None else None
@@ -185,6 +194,8 @@ class SpeakerVoices:
         self.aliases = {}
         self.automatic = {}
         self.automatic_revision = None
+        # Gender hints from an installed voice pack (speaker key -> female/male).
+        self.genders = {}
         self.default_voice = self.available_voices[0]
         self.speed = 1.25
         self.catch_up = True
@@ -205,6 +216,8 @@ class SpeakerVoices:
                                              'manual': bool(entry.get('manual',False))}
             for alias,canonical in data.get('aliases',{}).items():
                 if canonical in self.entries: self.aliases[alias] = canonical
+            for name,gender in data.get('genders',{}).items():
+                if gender in GENDERS and speaker_key(name): self.genders[speaker_key(name)] = gender
         except (OSError, ValueError, TypeError, KeyError):
             pass
         for key,(name,voice) in seeds.items():
@@ -222,17 +235,41 @@ class SpeakerVoices:
             return automatic['voice_id']
         if key not in self.entries:
             used = {entry['voice'] for entry in self.entries.values()}
-            pool = self.available_voices if self.fallback_voices is None else self.fallback_voices
-            voice = next((voice for voice in pool if voice not in used), self.default_voice)
-            self.entries[key] = {'name': name, 'voice': voice}
+            self.entries[key] = {'name': name, 'voice': self.temporary_voice(key, used)}
             self.save()
         entry = self.entries[key]
         if self.fallback_voices is not None and not entry.get('manual'):
             reserved = {v['voice'] for v in self.entries.values() if v.get('manual')}
             reserved.update(v['voice_id'] for v in self.automatic.values())
             if entry['voice'] in reserved:
-                return self.default_voice
+                gender = self.gender_of(key)
+                if not gender or self.voice_genders.get(self.default_voice, gender) == gender:
+                    return self.default_voice
+                return self.temporary_voice(key, reserved, share=False)
         return entry['voice']
+
+    def gender_of(self, key):
+        """Pack hint, then the known cast, then the role word; None if unknown."""
+        if key in self.genders: return self.genders[key]
+        if key in KNOWN_GENDERS: return KNOWN_GENDERS[key]
+        if key in FEMALE_ROLE_KEYS: return 'female'
+        return 'male' if key in ROLE_KEYS else None
+
+    def temporary_voice(self, key, avoid, share=True):
+        """First free pool voice; a known gender never gets the other gender's voice."""
+        pool = self.available_voices if self.fallback_voices is None else self.fallback_voices
+        gender = self.gender_of(key)
+        fitting = [v for v in pool if self.voice_genders.get(v, gender) == gender] if gender else []
+        voice = next((v for v in (fitting or pool) if v not in avoid), None)
+        if voice: return voice
+        if not fitting or self.voice_genders.get(self.default_voice, gender) == gender:
+            return self.default_voice
+        if not share: return fitting[0]
+        # Every fitting voice is taken: share the least used one of the same gender.
+        counts = {v: 0 for v in fitting}
+        for entry in self.entries.values():
+            if entry['voice'] in counts: counts[entry['voice']] += 1
+        return min(fitting, key=counts.get)
 
     def resolve(self,name):
         key = speaker_key(name)
@@ -293,6 +330,7 @@ class SpeakerVoices:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {'default_voice': self.default_voice, 'speed': self.speed,
                 'catch_up': self.catch_up, 'speakers': list(self.entries.values()), 'aliases': self.aliases}
+        if self.genders: data['genders'] = self.genders
         temporary = self.path.with_suffix('.pending')
         temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf8')
         temporary.replace(self.path)

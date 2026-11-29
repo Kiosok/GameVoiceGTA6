@@ -1,0 +1,131 @@
+# Tag v1.2.3 or v1.2.3-beta.1 -> Windows installer + portable ZIP in GitHub Releases.
+# The voice pack is never part of a public build (see AGENTS.md, «Решения автора»).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      # LGPL builds by BtbN (the repository moved from BtbN/FFmpeg-Builds).
+      FFMPEG_REPO: FFmpeg-Builds/FFmpeg-Builds
+      # Empty: newest numbered release series, for example 9.1. Set to pin one.
+      FFMPEG_SERIES: ''
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Version from tag
+        id: version
+        run: |
+          $version = $env:TAG.Substring(1)
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$') {
+            throw "Tag must look like v1.2.3 or v1.2.3-beta.1, got $env:TAG"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$(([bool]($version -match '-')).ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r outputs/GameVoice/requirements-subtitles.txt -r requirements-dev.txt
+
+      - name: Download FFmpeg (LGPL, static) with checksum
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = gh api "repos/$env:FFMPEG_REPO/releases/tags/latest" | ConvertFrom-Json
+          $pattern = '^ffmpeg-n(?<series>\d+\.\d+)-latest-win64-lgpl-\d+\.\d+\.zip$'
+          $builds = foreach ($asset in $release.assets) {
+            if ($asset.name -match $pattern) { [pscustomobject]@{ Name = $asset.name; Series = [version]$Matches.series } }
+          }
+          if ($env:FFMPEG_SERIES) { $builds = $builds | Where-Object { $_.Series -eq [version]$env:FFMPEG_SERIES } }
+          $build = $builds | Sort-Object Series -Descending | Select-Object -First 1
+          if (-not $build) { throw 'No static LGPL win64 FFmpeg build found.' }
+          New-Item -ItemType Directory -Force downloads, runtime/bin, runtime/licenses | Out-Null
+          gh release download latest --repo $env:FFMPEG_REPO --pattern $build.Name --pattern checksums.sha256 --dir downloads
+          $line = Get-Content downloads/checksums.sha256 | Where-Object { $_ -match ('[ *]' + [regex]::Escape($build.Name) + '$') } | Select-Object -First 1
+          $expected = ($line -split '\s+')[0]
+          $actual = (Get-FileHash "downloads/$($build.Name)" -Algorithm SHA256).Hash
+          if (-not $expected -or $actual -ne $expected.ToUpper()) { throw "Checksum mismatch for $($build.Name)" }
+          Expand-Archive "downloads/$($build.Name)" -DestinationPath downloads/ffmpeg
+          $exe = Get-ChildItem downloads/ffmpeg -Recurse -Filter ffmpeg.exe | Where-Object { $_.Directory.Name -eq 'bin' } | Select-Object -First 1
+          $license = Get-ChildItem downloads/ffmpeg -Recurse -Filter 'LICENSE*' | Select-Object -First 1
+          if (-not $exe -or -not $license) { throw 'Unexpected FFmpeg archive layout.' }
+          Copy-Item $exe.FullName runtime/bin/ffmpeg.exe
+          Copy-Item $license.FullName runtime/licenses/LICENSE.txt
+          $details = & runtime/bin/ffmpeg.exe -hide_banner -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg does not start.' }
+          if (($details -join "`n") -match '--enable-gpl|--enable-nonfree') { throw 'Not an LGPL build.' }
+          $details | Set-Content runtime/licenses/ffmpeg-version.txt -Encoding utf8
+          @(
+            'FFmpeg bundled with GameVoice'
+            ''
+            "Version: $($details[0])"
+            "Archive: $($build.Name), SHA-256 $($actual.ToLower())"
+            "Downloaded: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC from https://github.com/$env:FFMPEG_REPO/releases/tag/latest"
+            ''
+            'License: GNU LGPL, see LICENSE.txt. Build configuration: ffmpeg-version.txt.'
+            'GameVoice starts ffmpeg.exe as a separate, unmodified program.'
+            'FFmpeg source code: https://ffmpeg.org/download.html (the commit is in the version line above).'
+            "Build scripts and bundled library versions: https://github.com/$env:FFMPEG_REPO"
+          ) | Set-Content runtime/licenses/SOURCE.txt -Encoding utf8
+          "$PWD\runtime\bin" >> $env:GITHUB_PATH
+
+      - name: Offline tests
+        run: python tools/run_tests.py
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer and ZIP (no voice pack)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}", $env:ProgramFiles -Recurse -Depth 2 -Filter ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe not found after installing Inno Setup.' }
+          python tools/build_player.py --runtime runtime --output build/release --version "${{ steps.version.outputs.version }}" --iscc $iscc.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+          if (Test-Path build/release/dist/GameVoice/voices) { throw 'A voice pack must not be published.' }
+
+      - name: Publish release
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.version.outputs.version }}'
+          $files = @(Get-ChildItem build/release -File | Where-Object { $_.Name -match '\.(zip|exe)$' -or $_.Name -eq 'SHA256SUMS.txt' } | ForEach-Object FullName)
+          if ($files.Count -lt 3) { throw 'Expected installer, ZIP and SHA256SUMS.txt.' }
+          @(
+            "## GameVoice $version"
+            ''
+            '**Обычная установка:** скачайте `GameVoice-Setup-' + $version + '.exe` и запустите.'
+            '**Без установки:** `GameVoice-' + $version + '-Windows-x64.zip` — распакуйте всю папку и откройте `GameVoice.exe`.'
+            ''
+            'Программа пока не подписана: Windows SmartScreen может показать «Система Windows защитила ваш компьютер».'
+            'Нажмите **Подробнее → Выполнить в любом случае**, если файл скачан с этой страницы.'
+            'Контрольные суммы — в `SHA256SUMS.txt`.'
+            ''
+            'Пакет голосов персонажей в сборку не входит: программа работает на стандартных голосах.'
+            'Внутри — FFmpeg (LGPL), лицензии и сведения об исходниках в папке `licenses`.'
+            ''
+            '[Как начать](https://github.com/${{ github.repository }}/blob/main/docs/player-guide.md)'
+          ) | Set-Content release-notes.md -Encoding utf8
+          $flags = @('--title', "GameVoice $version", '--notes-file', 'release-notes.md', '--verify-tag')
+          if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { $flags += '--prerelease' }
+          gh release create $env:TAG @files @flags

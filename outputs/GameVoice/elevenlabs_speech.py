@@ -48,6 +48,10 @@ DEFAULT_VOICES = {
     'Josh': 'TxGEqnHWrfWFTfGW9XjX',
     'Elli': 'MF3mGyEYCl7XYWbV9V6O',
 }
+# Temporary voices never cross a known character gender.
+VOICE_GENDERS = {DEFAULT_VOICES[name]: gender for name, gender in {
+    'George': 'male', 'Rachel': 'female', 'Adam': 'male', 'Antoni': 'male',
+    'Josh': 'male', 'Elli': 'female'}.items()}
 
 def folder():
     return Path(os.environ['LOCALAPPDATA']) / 'GameVoice'
@@ -76,7 +80,7 @@ def registry():
     # Persist IDs, not display names. Renaming a voice cannot change a character.
     result = SpeakerVoices(folder()/'elevenlabs-voices.json',
         voices=tuple(catalog.values()), allow_voice_ids=True,
-        fallback_voices=tuple(DEFAULT_VOICES.values()),
+        fallback_voices=tuple(DEFAULT_VOICES.values()), voice_genders=VOICE_GENDERS,
         seeds={'джейсон':('Джейсон',george),'лусия':('Лусия',rachel),
                **{speaker_key(name):(name,rachel) for name in FEMALE_ROLES}})
     # Older automatic fallbacks may already have assigned a male stock voice

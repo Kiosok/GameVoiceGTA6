@@ -44,15 +44,22 @@ def prepare_assets(target,runtime,voice_pack=None):
                 destination=target/'licenses/python-packages'/name/entry.name
                 destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
     shutil.copyfile(ROOT/'docs/assets/connection.svg',target/'Подключение.svg')
+    # Shown on the first setup page; regenerate with tools/render_connection_png.py.
+    (target/'assets').mkdir(exist_ok=True)
+    shutil.copyfile(ROOT/'docs/assets/connection.png',target/'assets/connection.png')
     (target/'Начните здесь.txt').write_text(
         'GameVoice · бета\n\nЗапустите GameVoice.exe.\n'
-        '1. Выберите карту захвата, режим и колонки.\n'
+        '1. Подключите всё по схеме в мастере, выберите карту захвата, режим и колонки.\n'
+        '   Нет русского OCR — нажмите «Установить русский OCR автоматически».\n'
         '2. Вставьте личный ключ Inworld или ElevenLabs.\n'
         '3. Установите готовые голоса или начните со стандартных.\n'
+        '   Мастер заранее покажет число голосов, свободные слоты и время.\n'
         '4. В игре включите русские субтитры, имена и фон.\n'
         '5. Включите «Озвучивать субтитры».\n\n'
+        'Видео по умолчанию скрыто. «Показать видео» раскрывает изображение.\n'
+        'Распознавание и озвучка продолжаются при скрытом видео.\n\n'
         'Синтез расходует баланс выбранного сервиса.\n'
-        'Нужен русский OCR Windows. Подробности и помощь:\n'
+        'Подробности и помощь:\n'
         'https://github.com/Kiosok/GameVoiceGTA6\n'
         'Запись и сбор образцов автоматически не запускаются.\n',encoding='utf8')
 

@@ -10,8 +10,11 @@ DEFAULT_MODEL = 'inworld-tts-2-flash'
 MODEL_LABELS = {DEFAULT_MODEL:'TTS-2 Flash — быстрый', 'inworld-tts-2':'TTS-2 — качество'}
 MODEL_HINTS = {DEFAULT_MODEL:'Прямое подключение Inworld · PCM без MP3-декодирования.',
                'inworld-tts-2':'Прямое подключение Inworld · приоритет выразительности.'}
-DEFAULT_VOICES = {v:v for v in ('Dmitry','Timofey','Stepan','Nikolai','Arkady','Lev',
-    'Yulia','Polina','Alyona','Tamara','Elena','Oksana')}
+MALE_VOICES = ('Dmitry','Timofey','Stepan','Nikolai','Arkady','Lev')
+FEMALE_VOICES = ('Yulia','Polina','Alyona','Tamara','Elena','Oksana')
+DEFAULT_VOICES = {v:v for v in (*MALE_VOICES,*FEMALE_VOICES)}
+# Temporary voices never cross a known character gender.
+VOICE_GENDERS = {**dict.fromkeys(MALE_VOICES,'male'),**dict.fromkeys(FEMALE_VOICES,'female')}
 
 def key_path():return folder()/'inworld-key.dpapi'
 
@@ -23,7 +26,7 @@ def voice_catalog():
 
 def registry():
     result=SpeakerVoices(folder()/'inworld-voices.json', voices=tuple(voice_catalog().values()),
-        fallback_voices=tuple(DEFAULT_VOICES.values()),
+        fallback_voices=tuple(DEFAULT_VOICES.values()),voice_genders=VOICE_GENDERS,
         seeds={'джейсон':('Джейсон','Dmitry'),'лусия':('Лусия','Yulia'),
                **{speaker_key(n):(n,'Yulia') for n in FEMALE_ROLES}})
     return result

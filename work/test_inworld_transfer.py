@@ -79,4 +79,58 @@ class TransferTests(unittest.TestCase):
             transfer.migrate(self.root,self.state,api)
         self.assertEqual(api.posts,1)
 
+    def cast(self,seconds):
+        self.pack['voices']=[{'name':name,'samples':[{'path':'sample.wav'}],'clean_speech_seconds':value}
+                             for name,value in seconds.items()]
+
+    def test_few_slots_install_main_characters_first_with_service_pause(self):
+        self.cast({'Кайл':60,'Лусия':60,'Брайан':88,'Джейсон':60})
+        api=UniqueAPI(maximum=3);created=[]
+        with patch.object(transfer.time,'sleep') as sleep:
+            result=transfer.migrate(self.root,self.state,api,progress=lambda d,t,n:created.append((d,t,n)))
+        self.assertEqual(list(dict.fromkeys(n for _,_,n in created)),['Джейсон','Лусия','Брайан'])
+        self.assertEqual(result['skipped'],['Кайл']);self.assertEqual(set(result['voices']),{'Джейсон','Лусия','Брайан'})
+        # Two waits between three creations, each close to the service pause.
+        self.assertEqual(sleep.call_count,2);self.assertGreater(sleep.call_args[0][0],transfer.INWORLD_PAUSE-5)
+
+    def test_preview_shows_plan_without_uploading(self):
+        self.cast({'Кайл':60,'Лусия':60,'Джейсон':60})
+        api=UniqueAPI(maximum=2)
+        plan=transfer.preview(self.root,self.state,api)
+        self.assertEqual(api.posts,0);self.assertFalse(self.state.exists())
+        self.assertEqual((plan['create'],plan['skipped'],plan['free']),(['Джейсон','Лусия'],['Кайл'],2))
+        self.assertEqual(plan['seconds'],2*transfer.INWORLD_PAUSE)
+
+    def test_no_free_slot_and_nothing_ready_refuses_before_upload(self):
+        api=UniqueAPI(maximum=0)
+        with self.assertRaisesRegex(RuntimeError,'capacity'):transfer.migrate(self.root,self.state,api)
+        self.assertEqual(api.posts,0)
+
+    def test_uncertain_skipped_voice_still_blocks_before_any_upload(self):
+        self.cast({'Кайл':60,'Джейсон':60})
+        self.state.write_text(json.dumps({'pack_id':'test','voices':{'Кайл':{'state':'submitting'}}}),encoding='utf8')
+        api=UniqueAPI(maximum=1)
+        with self.assertRaisesRegex(RuntimeError,'Uncertain'):transfer.migrate(self.root,self.state,api)
+        self.assertEqual(api.posts,0)
+
+    def test_install_keeps_every_backup_and_pack_genders(self):
+        import os
+        with tempfile.TemporaryDirectory() as appdata,patch.dict(os.environ,{'LOCALAPPDATA':appdata}):
+            folder=Path(appdata)/'GameVoice';folder.mkdir()
+            (folder/'inworld-voices.json').write_text('{"speakers":[]}',encoding='utf8')
+            state={'voices':{'Джейсон':{'state':'ready','voice_id':'workspace__jason'}},'genders':{'Фрэнки':'female'}}
+            transfer.install(state);transfer.install(state)
+            self.assertEqual(len(list(folder.glob('inworld-voices.before-pack-*.json'))),2)
+            data=json.loads((folder/'inworld-voices.json').read_text(encoding='utf8'))
+            self.assertEqual(data['genders'],{'фрэнки':'female'})
+            self.assertIn({'name':'Джейсон','voice':'workspace__jason','manual':True},data['speakers'])
+
+class UniqueAPI(FakeAPI):
+    def request(self,method,path,data=None):
+        if method=='GET':return {'usedCustomVoices':0,'maxCustomVoices':self.maximum}
+        self.posts+=1
+        v={'voiceId':'workspace__voice'+str(self.posts),'source':'IVC','tags':data['tags']}
+        self.remote.append(v)
+        return {'voice':v,'audioSamplesValidated':[{'errors':[]}]}
+
 if __name__=='__main__':unittest.main()
